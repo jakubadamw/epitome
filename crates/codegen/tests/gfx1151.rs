@@ -185,7 +185,7 @@ fn epitome_and_llvm_mc_agree() {
         }
         // As llvm-mc's disassembler writes it (which need not be the line:
         // `0x0` for a zero offset is written `null`).
-        let (back, len) = objdump::instruction(&t, bytes, 0, None, false, &|a| format!("{a}"), &|_| {});
+        let (back, len) = objdump::instruction(&t, bytes, 0, None, None, false, &|a| format!("{a}"), &|_| {});
         let back = back.split_whitespace().collect::<Vec<_>>().join(" ");
         if text.as_deref() != Some(back.as_str()) || len != bytes.len() {
             wrong.push(format!("{bytes:02x?}: we read `{back}` ({len} bytes), llvm-mc `{}`", text.unwrap_or_default()));

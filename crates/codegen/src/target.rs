@@ -128,6 +128,13 @@ pub struct Instr {
     pub prefixable: bool,
     /// How an object file fixes up its symbol operand.
     pub reloc: Option<crate::object::RelocKind>,
+    /// And the relocation of its second word, where that is the low part of
+    /// an address whose high part the first is (`"reloc-low"`, RISC-V's
+    /// `lla`): against the instruction itself, which a label is made for.
+    pub reloc_low: Option<crate::object::RelocKind>,
+    /// How its symbol operand is written: as `reloc` spells it, but bare in
+    /// a pseudo-instruction of two words.
+    pub spelling: Option<crate::object::RelocKind>,
     /// Operand 1 (`d2`) is a second register result.
     pub second_result: bool,
     /// Registers it writes besides its operands (`"clobbers"`, as a
@@ -1519,13 +1526,13 @@ impl Target {
             } else {
                 64
             };
-            let reloc = match attr(&f.fn_attrs, "reloc").flatten() {
-                Some(r) => Some(crate::object::RelocKind(
-                    self.machine.reloc(r).ok_or_else(|| format!("@{name}: no relocation {r} in the description"))?
-                        as u16,
-                )),
-                None => None,
+            let relocation = |a: &str| -> Result<Option<crate::object::RelocKind>, String> {
+                let Some(r) = attr(&f.fn_attrs, a).flatten() else { return Ok(None) };
+                let k =
+                    self.machine.reloc(r).ok_or_else(|| format!("@{name}: no relocation {r} in the description"))?;
+                Ok(Some(crate::object::RelocKind(k as u16)))
             };
+            let (reloc, reloc_low) = (relocation("reloc")?, relocation("reloc-low")?);
             instrs.push(Instr {
                 name: name.clone(),
                 operands,
@@ -1566,6 +1573,8 @@ impl Target {
                 swap: attr(&f.fn_attrs, "swap").flatten().map(str::to_string),
                 prefixable: attr(&f.fn_attrs, "movprfx").is_some(),
                 reloc,
+                reloc_low,
+                spelling: reloc.filter(|_| reloc_low.is_none()),
                 second_result,
                 features: attr(&f.fn_attrs, "feature")
                     .flatten()

@@ -233,7 +233,7 @@ fn structure(t: &Target) -> Section {
         if ins.operands.iter().any(|o| o.kind == Kind::Sym) {
             need(ins.reloc.is_some(), format!("{}: a \"sym\" operand, but no \"reloc\"", ins.name), &mut s);
         }
-        if let Some(k) = ins.reloc {
+        for k in ins.reloc.iter().chain(&ins.reloc_low) {
             let r = &m.relocs[k.0 as usize];
             for f in &syntaxes {
                 let only = ins.format.map(|x| if x == Syntax::Elf { "elf" } else { "macho" });

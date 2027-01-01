@@ -12,8 +12,8 @@
 //!   left to the assembler, as an alias).
 //! - **RISC-V's pseudo-instructions** of more than one instruction, where
 //!   the description asks for them (`"asm-pseudos"`): `li` of any 64-bit
-//!   value, and `la` and `lla`, PC-relative (`auipc`, then `addi` of
-//!   `%pcrel_lo` of the `auipc`'s label).
+//!   value, and a load or store of a symbol, PC-relative (`auipc`, then
+//!   the load at `%pcrel_lo` of the `auipc`'s label).
 //!
 //! What comes out is statements the templates read: operands that are
 //! expressions become numbers, and names of numbers (a CSR's) become the
@@ -404,10 +404,8 @@ pub fn instruction(m: &Machine, stmt: &str, fresh: &mut dyn FnMut() -> String) -
         ("riscv", "li", [d, v]) if let Ok(v) = v.parse::<i64>() => li(d, v),
         // (The address of a number is the number.)
         ("riscv", "la" | "lla", [d, v]) if let Ok(v) = v.parse::<i64>() => li(d, v),
-        ("riscv", "la" | "lla", [d, s]) if !s.starts_with('%') => {
-            let l = fresh();
-            vec![format!("{l}: auipc {d}, %pcrel_hi({s})"), format!("addi {d}, {d}, %pcrel_lo({l})")]
-        }
+        // (`lla` is an instruction of the description's.)
+        ("riscv", "la", [d, s]) => vec![format!("lla {d}, {s}")],
         // A load from a symbol, through its destination (or for
         // floating-point, a register given), and a store to one, through
         // the register given.

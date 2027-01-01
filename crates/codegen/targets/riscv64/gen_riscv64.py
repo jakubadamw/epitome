@@ -113,15 +113,16 @@ out("00-base.ll", HEADER.format(what="the files, and the machine as a whole") + 
 
 ; ===========================================================================
 ; Parameters. No vector registers (V is not described): vectors are done
-; lane by lane. Globals are reached by their absolute addresses (the medlow
-; code model), not through a GOT. Branches compare whole registers.
+; lane by lane. Globals are reached PC-relative (the medany code model), and
+; those that may be defined elsewhere through the GOT, so that code may go in
+; a shared library. Branches compare whole registers.
 
 !target.params = !{!1100, !1101, !1102, !1103, !1104, !1105, !1106, !1107, !1108, !1109, !1110, !1111, !1112}
 !1100 = !{!"sp", !"sp"}
 !1101 = !{!"zero", !"zero"}
 !1102 = !{!"vector-bits", !"0"}
 !1103 = !{!"narrow-results", !"sign"}
-!1104 = !{!"external-via-got", !"no"}
+!1104 = !{!"external-via-got", !"yes"}
 !1105 = !{!"elf-machine", !"243"}
 ; EF_RISCV_FLOAT_ABI_DOUBLE: the LP64D convention.
 !1106 = !{!"elf-flags", !"4"}
@@ -271,7 +272,7 @@ out("00-base.ll", HEADER.format(what="the files, and the machine as a whole") + 
 ; ===========================================================================
 ; Relocations, from the RISC-V ELF psABI.
 
-!target.relocs = !{!1200, !1201, !1202, !1203, !1210, !1211, !1212, !1213, !1214, !1215, !1216, !1217, !1218, !1219, !1224}
+!target.relocs = !{!1200, !1201, !1202, !1203, !1210, !1211, !1212, !1213, !1214, !1215, !1216, !1217, !1218, !1219, !1224, !1225, !1226}
 !1200 = !{!"name", !"jal", !"elf", !"17", !"elf-name", !"R_RISCV_JAL", !"use", !"call", !"target", !"pc + v"}
 !1201 = !{!"name", !"hi20", !"elf", !"26", !"elf-name", !"R_RISCV_HI20", !"elf-syntax", !"%hi({s})", !"target", !"v << 12"}
 !1202 = !{!"name", !"lo12_i", !"elf", !"27", !"elf-name", !"R_RISCV_LO12_I", !"elf-syntax", !"%lo({s})"}
@@ -289,7 +290,9 @@ out("00-base.ll", HEADER.format(what="the files, and the machine as a whole") + 
 !1212 = !{!"name", !"branch", !"elf", !"16", !"elf-name", !"R_RISCV_BRANCH"}
 !1213 = !{!"name", !"call", !"elf", !"18", !"elf-name", !"R_RISCV_CALL"}
 !1214 = !{!"name", !"call_plt", !"elf", !"19", !"elf-name", !"R_RISCV_CALL_PLT", !"use", !"call", !"target", !"pc + v"}
-!1215 = !{!"name", !"got_hi20", !"elf", !"20", !"elf-name", !"R_RISCV_GOT_HI20"}
+!1215 = !{!"name", !"got_hi20", !"elf", !"20", !"elf-name", !"R_RISCV_GOT_HI20", !"elf-syntax", !"%got_pcrel_hi({s})", !"use", !"got"}
+!1225 = !{!"name", !"tls_got_hi20", !"elf", !"21", !"elf-name", !"R_RISCV_TLS_GOT_HI20", !"elf-syntax", !"%tls_ie_pcrel_hi({s})", !"use", !"tls"}
+!1226 = !{!"name", !"tls_gd_hi20", !"elf", !"22", !"elf-name", !"R_RISCV_TLS_GD_HI20", !"elf-syntax", !"%tls_gd_pcrel_hi({s})", !"use", !"tls"}
 !1216 = !{!"name", !"pcrel_hi20", !"elf", !"23", !"elf-name", !"R_RISCV_PCREL_HI20", !"elf-syntax", !"%pcrel_hi({s})"}
 ; (A %pcrel_lo's symbol is the label of the auipc with the %pcrel_hi.)
 !1217 = !{!"name", !"pcrel_lo12_i", !"elf", !"24", !"elf-name", !"R_RISCV_PCREL_LO12_I", !"elf-syntax", !"%pcrel_lo({s})", !"use", !"pcrel-lo"}
@@ -401,9 +404,10 @@ for ty, c in [("i64", "x"), ("i32", "w")]:
              f"  %r = zext i1 %n to {ty}\n  ret {ty} %r", ' "zext"="1" "nodecode"' + (' "role"="zext.1"' if c == "w" else "")))
 
 # The address of a global: its upper 20 bits, then the rest (medlow).
-w('define ptr @LUIsym(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0110111" "asm"="lui {d}, {s}" "reloc"="hi20" "role"="addr.hi" "nomatch" "nodecode" {\n  ret ptr %s\n}\n')
-w('define ptr @ADDIsym(ptr "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 000 d:5 0010011" "asm"="addi {d}, {n}, {s}" "reloc"="lo12_i" "role"="addr.lo" "nomatch" "nodecode" {\n  ret ptr %n\n}\n')
-w("; An address PC-relative: auipc's high part, then the low part, whose symbol\n; is the auipc's label (la, lla).\n")
+w('define ptr @LUIsym(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0110111" "asm"="lui {d}, {s}" "reloc"="hi20" "nomatch" "nodecode" {\n  ret ptr %s\n}\n')
+w('define ptr @ADDIsym(ptr "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 000 d:5 0010011" "asm"="addi {d}, {n}, {s}" "reloc"="lo12_i" "nomatch" "nodecode" {\n  ret ptr %n\n}\n')
+w('; A symbol\'s address, PC-relative: auipc of its high part and addi of its\n; low part, as one instruction ("lla", the assemblers\' pseudo-instruction).\n; The low part\'s relocation ("reloc-low") is against the auipc, not the\n; symbol. And the address of one that may be elsewhere, from its entry in the\n; global offset table ("lga"), loaded in the same way. Either is right\n; wherever the code is put, in a program or in a library.\ndefine ptr @LLA(ptr "sym" %s) "enc"="hi:s20=(s+2048)>>12 d:5 0010111 | lo:12=s&4095 d:5 000 d:5 0010011" "asm"="lla {d}, {s}" "reloc"="pcrel_hi20" "reloc-low"="pcrel_lo12_i" "role"="addr" "nomatch" "nodecode" {\n  ret ptr %s\n}\n\ndefine ptr @LGA(ptr "sym" %s) "enc"="hi:s20=(s+2048)>>12 d:5 0010111 | lo:12=s&4095 d:5 011 d:5 0000011" "asm"="lga {d}, {s}" "reloc"="got_hi20" "reloc-low"="pcrel_lo12_i" "role"="got" "nomatch" "nodecode" {\n  ret ptr %s\n}\n\n; The high parts alone, as assembly may write them.\ndefine ptr @AUIPCgot(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0010111" "asm"="auipc {d}, {s}" "reloc"="got_hi20" "asmonly" "nodecode" {\n  ret ptr %s\n}\n\ndefine ptr @AUIPCtlsie(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0010111" "asm"="auipc {d}, {s}" "reloc"="tls_got_hi20" "asmonly" "nodecode" {\n  ret ptr %s\n}\n\ndefine ptr @AUIPCtlsgd(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0010111" "asm"="auipc {d}, {s}" "reloc"="tls_gd_hi20" "asmonly" "nodecode" {\n  ret ptr %s\n}\n\n')
+w("; An address PC-relative: auipc's high part, then the low part, whose symbol\n; is the auipc's label.\n")
 w('define ptr @AUIPCpcrel(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0010111" "asm"="auipc {d}, {s}" "reloc"="pcrel_hi20" "nomatch" "nodecode" {\n  ret ptr %s\n}\n')
 w('define ptr @ADDIpcrel(ptr "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 000 d:5 0010011" "asm"="addi {d}, {n}, {s}" "reloc"="pcrel_lo12_i" "nomatch" "nodecode" {\n  ret ptr %n\n}\n')
 w('; Loads and stores at a PC-relative address\'s low part, after its auipc\n; (`lw a0, sym` and `sw a0, sym, t0`).\ndefine void @LBpcrel(i64 "reg"="x" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 000 rd:5 0000011" "asm"="lb {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @LHpcrel(i64 "reg"="x" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 001 rd:5 0000011" "asm"="lh {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @LWpcrel(i64 "reg"="x" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 010 rd:5 0000011" "asm"="lw {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @LDpcrel(i64 "reg"="x" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 011 rd:5 0000011" "asm"="ld {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @LBUpcrel(i64 "reg"="x" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 100 rd:5 0000011" "asm"="lbu {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @LHUpcrel(i64 "reg"="x" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 101 rd:5 0000011" "asm"="lhu {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @LWUpcrel(i64 "reg"="x" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 110 rd:5 0000011" "asm"="lwu {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @FLHpcrel(i64 "reg"="d" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 001 rd:5 0000111" "asm"="flh {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @FLWpcrel(i64 "reg"="d" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 010 rd:5 0000111" "asm"="flw {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @FLDpcrel(i64 "reg"="d" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 011 rd:5 0000111" "asm"="fld {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @FLQpcrel(i64 "reg"="d" %rd, i64 "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 100 rd:5 0000111" "asm"="flq {rd}, {s}({n})" "reloc"="pcrel_lo12_i" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @SBpcrel(i64 "reg"="x" %rs2, i64 "reg"="x" %n, ptr "sym" %s) "enc"="hi:7=s>>5 rs2:5 n:5 000 lo:5=s&31 0100011" "asm"="sb {rs2}, {s}({n})" "reloc"="pcrel_lo12_s" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @SHpcrel(i64 "reg"="x" %rs2, i64 "reg"="x" %n, ptr "sym" %s) "enc"="hi:7=s>>5 rs2:5 n:5 001 lo:5=s&31 0100011" "asm"="sh {rs2}, {s}({n})" "reloc"="pcrel_lo12_s" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @SWpcrel(i64 "reg"="x" %rs2, i64 "reg"="x" %n, ptr "sym" %s) "enc"="hi:7=s>>5 rs2:5 n:5 010 lo:5=s&31 0100011" "asm"="sw {rs2}, {s}({n})" "reloc"="pcrel_lo12_s" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @SDpcrel(i64 "reg"="x" %rs2, i64 "reg"="x" %n, ptr "sym" %s) "enc"="hi:7=s>>5 rs2:5 n:5 011 lo:5=s&31 0100011" "asm"="sd {rs2}, {s}({n})" "reloc"="pcrel_lo12_s" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @FSHpcrel(i64 "reg"="d" %rs2, i64 "reg"="x" %n, ptr "sym" %s) "enc"="hi:7=s>>5 rs2:5 n:5 001 lo:5=s&31 0100111" "asm"="fsh {rs2}, {s}({n})" "reloc"="pcrel_lo12_s" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @FSWpcrel(i64 "reg"="d" %rs2, i64 "reg"="x" %n, ptr "sym" %s) "enc"="hi:7=s>>5 rs2:5 n:5 010 lo:5=s&31 0100111" "asm"="fsw {rs2}, {s}({n})" "reloc"="pcrel_lo12_s" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @FSDpcrel(i64 "reg"="d" %rs2, i64 "reg"="x" %n, ptr "sym" %s) "enc"="hi:7=s>>5 rs2:5 n:5 011 lo:5=s&31 0100111" "asm"="fsd {rs2}, {s}({n})" "reloc"="pcrel_lo12_s" "asmonly" "nodecode" {\n  ret void\n}\n\ndefine void @FSQpcrel(i64 "reg"="d" %rs2, i64 "reg"="x" %n, ptr "sym" %s) "enc"="hi:7=s>>5 rs2:5 n:5 100 lo:5=s&31 0100111" "asm"="fsq {rs2}, {s}({n})" "reloc"="pcrel_lo12_s" "asmonly" "nodecode" {\n  ret void\n}\n\n')

@@ -330,16 +330,43 @@ define i32 @ZEXT1w(i1 "reg"="w" %n) "enc"="000000000001 n:5 111 d:5 0010011" "as
   ret i32 %r
 }
 
-define ptr @LUIsym(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0110111" "asm"="lui {d}, {s}" "reloc"="hi20" "role"="addr.hi" "nomatch" "nodecode" {
+define ptr @LUIsym(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0110111" "asm"="lui {d}, {s}" "reloc"="hi20" "nomatch" "nodecode" {
   ret ptr %s
 }
 
-define ptr @ADDIsym(ptr "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 000 d:5 0010011" "asm"="addi {d}, {n}, {s}" "reloc"="lo12_i" "role"="addr.lo" "nomatch" "nodecode" {
+define ptr @ADDIsym(ptr "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 000 d:5 0010011" "asm"="addi {d}, {n}, {s}" "reloc"="lo12_i" "nomatch" "nodecode" {
   ret ptr %n
 }
 
+; A symbol's address, PC-relative: auipc of its high part and addi of its
+; low part, as one instruction ("lla", the assemblers' pseudo-instruction).
+; The low part's relocation ("reloc-low") is against the auipc, not the
+; symbol. And the address of one that may be elsewhere, from its entry in the
+; global offset table ("lga"), loaded in the same way. Either is right
+; wherever the code is put, in a program or in a library.
+define ptr @LLA(ptr "sym" %s) "enc"="hi:s20=(s+2048)>>12 d:5 0010111 | lo:12=s&4095 d:5 000 d:5 0010011" "asm"="lla {d}, {s}" "reloc"="pcrel_hi20" "reloc-low"="pcrel_lo12_i" "role"="addr" "nomatch" "nodecode" {
+  ret ptr %s
+}
+
+define ptr @LGA(ptr "sym" %s) "enc"="hi:s20=(s+2048)>>12 d:5 0010111 | lo:12=s&4095 d:5 011 d:5 0000011" "asm"="lga {d}, {s}" "reloc"="got_hi20" "reloc-low"="pcrel_lo12_i" "role"="got" "nomatch" "nodecode" {
+  ret ptr %s
+}
+
+; The high parts alone, as assembly may write them.
+define ptr @AUIPCgot(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0010111" "asm"="auipc {d}, {s}" "reloc"="got_hi20" "asmonly" "nodecode" {
+  ret ptr %s
+}
+
+define ptr @AUIPCtlsie(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0010111" "asm"="auipc {d}, {s}" "reloc"="tls_got_hi20" "asmonly" "nodecode" {
+  ret ptr %s
+}
+
+define ptr @AUIPCtlsgd(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0010111" "asm"="auipc {d}, {s}" "reloc"="tls_gd_hi20" "asmonly" "nodecode" {
+  ret ptr %s
+}
+
 ; An address PC-relative: auipc's high part, then the low part, whose symbol
-; is the auipc's label (la, lla).
+; is the auipc's label.
 define ptr @AUIPCpcrel(ptr "sym" %s) "enc"="imm20:20=s>>12 d:5 0010111" "asm"="auipc {d}, {s}" "reloc"="pcrel_hi20" "nomatch" "nodecode" {
   ret ptr %s
 }
@@ -438,6 +465,18 @@ define ptr @ADDtprel(ptr "reg"="x" %n, ptr "sym" %s) "enc"="0000000 00100 n:5 00
 
 define ptr @ADDItprel(ptr "reg"="x" %n, ptr "sym" %s) "enc"="imm:12=s n:5 000 d:5 0010011" "asm"="addi {d}, {n}, {s}" "reloc"="tprel_lo12_i" "role"="tprel.lo" "nomatch" "nodecode" {
   ret ptr %n
+}
+
+; And where a library may be what the variable is in, or what asks: its offset
+; from the thread pointer, from the GOT ("initial exec"), or the address of
+; its module and offset in the GOT, to call __tls_get_addr with ("general
+; dynamic").
+define i64 @LAtlsie(ptr "sym" %s) "enc"="hi:s20=(s+2048)>>12 d:5 0010111 | lo:12=s&4095 d:5 011 d:5 0000011" "asm"="la.tls.ie {d}, {s}" "reloc"="tls_got_hi20" "reloc-low"="pcrel_lo12_i" "role"="tls.ie" "nomatch" "nodecode" {
+  ret i64 0
+}
+
+define ptr @LAtlsgd(ptr "sym" %s) "enc"="hi:s20=(s+2048)>>12 d:5 0010111 | lo:12=s&4095 d:5 000 d:5 0010011" "asm"="la.tls.gd {d}, {s}" "reloc"="tls_gd_hi20" "reloc-low"="pcrel_lo12_i" "role"="tls.gd" "nomatch" "nodecode" {
+  ret ptr %s
 }
 
 ; The thread pointer (llvm.thread.pointer).

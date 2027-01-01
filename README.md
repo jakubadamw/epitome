@@ -174,7 +174,8 @@ What each target can do:
   and the PyTorch and JAX examples, with SSE2, AVX2 and FMA, AVX-512 BF16
   kernels and the x87 for `long double`. It assembles and disassembles
   every XED form llvm-mc 18 takes.
-- **RISC-V RV64** (ELF): compiles scalar code (RV64IMFD and Zbb). It
+- **RISC-V RV64** (ELF): compiles scalar code (RV64IMFD and Zbb),
+  for programs and shared libraries. It
   assembles and disassembles 866 of the 871 RV64 instructions, C and V
   included, and runs riscv-tests on QEMU.
 - **AMD R600** (Evergreen): assembly and disassembly only, for ALU
@@ -488,8 +489,7 @@ Where Epitome stands against clang and LLVM, from the measurements in
    - Only in part: GVN, which has no PRE, and LICM, which doesn't promote
      memory to registers.
 6. **Targets.**
-   - RISC-V: compressed instructions and V in the code generator,
-     thread-locals, and position-independent code.
+   - RISC-V: compressed instructions and V in the code generator.
    - R600 and gfx1151: instruction selection, which needs the
      partial-machine work (`docs/design/partial-machines.md`).
    - x86-64: the APX, XOP and VSIB encodings.

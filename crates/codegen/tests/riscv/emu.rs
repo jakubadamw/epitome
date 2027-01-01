@@ -107,7 +107,12 @@ impl Machine {
             globals.entry(name.to_string()).or_insert(a);
             m.stubs.insert(a, name);
         }
-        // Relocations.
+        // Relocations. What the high part of a PC-relative address is
+        // for, by where it is, for the low part, whose symbol is there; and
+        // the global offset table, an entry for each that asks.
+        let mut high: HashMap<u64, i64> = HashMap::new();
+        let mut low: Vec<(u64, u64, u32)> = Vec::new();
+        let mut got = at.next_multiple_of(8);
         for (fi, f) in files.iter().enumerate() {
             for (si, s) in f.sections.iter().enumerate() {
                 let Some(&sbase) = base.get(&(fi, si)) else { continue };
@@ -148,6 +153,22 @@ impl Machine {
                             m.write32(p, (insn & 0xfff) | (hi << 12));
                             m.write32(p + 4, (jalr & 0x000f_ffff) | (lo << 20));
                         }
+                        // R_RISCV_GOT_HI20, R_RISCV_TLS_GOT_HI20,
+                        // R_RISCV_PCREL_HI20.
+                        20 | 21 | 23 => {
+                            let to = if r.rel_type == 23 { target } else { got };
+                            if r.rel_type != 23 {
+                                m.write64(got, if r.rel_type == 20 { target } else { target.wrapping_sub(m.tls) });
+                                got += 8;
+                            }
+                            let off = to.wrapping_sub(p) as i64;
+                            high.insert(p, off);
+                            let hi = ((off + 0x800) >> 12) as u32 & 0xfffff;
+                            m.write32(p, (insn & 0xfff) | (hi << 12));
+                        }
+                        // R_RISCV_PCREL_LO12_I and _S: once all the high
+                        // parts are known.
+                        24 | 25 => low.push((p, sv, r.rel_type)),
                         26 => {
                             let hi = (target.wrapping_add(0x800) >> 12) as u32 & 0xfffff;
                             m.write32(p, (insn & 0xfff) | (hi << 12));
@@ -177,6 +198,17 @@ impl Machine {
                     }
                 }
             }
+        }
+        for (p, label, rel_type) in low {
+            let off = *high.get(&label).ok_or("a %pcrel_lo of no %pcrel_hi")?;
+            let (insn, lo) = (m.read32(p), off as u32 & 0xfff);
+            m.write32(
+                p,
+                match rel_type {
+                    24 => (insn & 0x000f_ffff) | (lo << 20),
+                    _ => (insn & 0x01ff_f07f) | ((lo >> 5) << 25) | ((lo & 31) << 7),
+                },
+            );
         }
         m.entry = *globals.get("main").ok_or("no main")?;
         Ok(m)

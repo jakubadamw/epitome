@@ -50,15 +50,16 @@
 
 ; ===========================================================================
 ; Parameters. No vector registers (V is not described): vectors are done
-; lane by lane. Globals are reached by their absolute addresses (the medlow
-; code model), not through a GOT. Branches compare whole registers.
+; lane by lane. Globals are reached PC-relative (the medany code model), and
+; those that may be defined elsewhere through the GOT, so that code may go in
+; a shared library. Branches compare whole registers.
 
 !target.params = !{!1100, !1101, !1102, !1103, !1104, !1105, !1106, !1107, !1108, !1109, !1110, !1111, !1112}
 !1100 = !{!"sp", !"sp"}
 !1101 = !{!"zero", !"zero"}
 !1102 = !{!"vector-bits", !"0"}
 !1103 = !{!"narrow-results", !"sign"}
-!1104 = !{!"external-via-got", !"no"}
+!1104 = !{!"external-via-got", !"yes"}
 !1105 = !{!"elf-machine", !"243"}
 ; EF_RISCV_FLOAT_ABI_DOUBLE: the LP64D convention.
 !1106 = !{!"elf-flags", !"4"}
@@ -208,7 +209,7 @@
 ; ===========================================================================
 ; Relocations, from the RISC-V ELF psABI.
 
-!target.relocs = !{!1200, !1201, !1202, !1203, !1210, !1211, !1212, !1213, !1214, !1215, !1216, !1217, !1218, !1219, !1220, !1221, !1222, !1223, !1224}
+!target.relocs = !{!1200, !1201, !1202, !1203, !1210, !1211, !1212, !1213, !1214, !1215, !1216, !1217, !1218, !1219, !1220, !1221, !1222, !1223, !1224, !1225, !1226}
 !1200 = !{!"name", !"jal", !"elf", !"17", !"elf-name", !"R_RISCV_JAL", !"use", !"call", !"target", !"pc + v"}
 !1201 = !{!"name", !"hi20", !"elf", !"26", !"elf-name", !"R_RISCV_HI20", !"elf-syntax", !"%hi({s})", !"target", !"v << 12"}
 !1202 = !{!"name", !"lo12_i", !"elf", !"27", !"elf-name", !"R_RISCV_LO12_I", !"elf-syntax", !"%lo({s})"}
@@ -218,7 +219,7 @@
 ; How .eh_frame says where a function is.
 !1219 = !{!"name", !"pcrel32", !"elf", !"57", !"elf-name", !"R_RISCV_32_PCREL", !"use", !"eh-pcrel"}
 ; A thread-local variable's offset from the thread pointer, in a program
-; (the local-exec model, as the rest of this code is a program's): its
+; (the local-exec model): its
 ; high part, the add of tp that marks the sequence, and its low part.
 !1220 = !{!"name", !"tprel_hi20", !"elf", !"29", !"elf-name", !"R_RISCV_TPREL_HI20", !"elf-syntax", !"%tprel_hi({s})", !"use", !"tls", !"target", !"v << 12"}
 !1221 = !{!"name", !"tprel_add", !"elf", !"32", !"elf-name", !"R_RISCV_TPREL_ADD", !"elf-syntax", !"%tprel_add({s})", !"use", !"tls"}
@@ -233,7 +234,9 @@
 !1212 = !{!"name", !"branch", !"elf", !"16", !"elf-name", !"R_RISCV_BRANCH"}
 !1213 = !{!"name", !"call", !"elf", !"18", !"elf-name", !"R_RISCV_CALL"}
 !1214 = !{!"name", !"call_plt", !"elf", !"19", !"elf-name", !"R_RISCV_CALL_PLT", !"use", !"call", !"target", !"pc + v"}
-!1215 = !{!"name", !"got_hi20", !"elf", !"20", !"elf-name", !"R_RISCV_GOT_HI20"}
+!1215 = !{!"name", !"got_hi20", !"elf", !"20", !"elf-name", !"R_RISCV_GOT_HI20", !"elf-syntax", !"%got_pcrel_hi({s})", !"use", !"got"}
+!1225 = !{!"name", !"tls_got_hi20", !"elf", !"21", !"elf-name", !"R_RISCV_TLS_GOT_HI20", !"elf-syntax", !"%tls_ie_pcrel_hi({s})", !"use", !"tls"}
+!1226 = !{!"name", !"tls_gd_hi20", !"elf", !"22", !"elf-name", !"R_RISCV_TLS_GD_HI20", !"elf-syntax", !"%tls_gd_pcrel_hi({s})", !"use", !"tls"}
 !1216 = !{!"name", !"pcrel_hi20", !"elf", !"23", !"elf-name", !"R_RISCV_PCREL_HI20", !"elf-syntax", !"%pcrel_hi({s})"}
 ; (A %pcrel_lo's symbol is the label of the auipc with the %pcrel_hi.)
 !1217 = !{!"name", !"pcrel_lo12_i", !"elf", !"24", !"elf-name", !"R_RISCV_PCREL_LO12_I", !"elf-syntax", !"%pcrel_lo({s})", !"use", !"pcrel-lo"}

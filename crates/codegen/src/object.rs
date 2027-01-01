@@ -662,6 +662,21 @@ pub fn resolve(t: &Target, obj: &mut Object, pending: Vec<Pending>, macho: bool)
             _ => (RelocTarget::Symbol(sym), p.addend),
         };
         obj.sections[p.section].relocs.push(Reloc { offset: p.offset, kind: p.kind, target, addend, instr: p.instr });
+        // The low part, in the next word: against a label of the
+        // instruction's own, named by where it is.
+        if let Some(kind) = p.instr.and_then(|i| t.instrs[i].reloc_low) {
+            obj.symbols.push(Symbol {
+                name: format!(".Lpcrel.{}.{:x}", p.section, p.offset),
+                section: Some(p.section),
+                value: p.offset,
+                size: 0,
+                global: false,
+                kind: SymbolKind::NoType,
+            });
+            let target = RelocTarget::Symbol(obj.symbols.len() - 1);
+            let offset = p.offset + 4;
+            obj.sections[p.section].relocs.push(Reloc { offset, kind, target, addend: 0, instr: p.instr });
+        }
     }
     Ok(())
 }

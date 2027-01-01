@@ -135,7 +135,7 @@ read them. A template writes a register as another class names it with
 | `sp`, `zero` | `sp`, `xzr` | `sp`, `zero` | the stack pointer and the zero register |
 | `vector-bits` | `128`, `neon` | `0` | a vector register's width, and the feature that brings the vector registers |
 | `narrow-results` | `zero` | `sign` | how a 32-bit result sits in a 64-bit register |
-| `external-via-got` | `yes` | `no` | whether symbols defined elsewhere are reached through the GOT |
+| `external-via-got` | `yes` | `yes` | whether symbols defined elsewhere are reached through the GOT |
 | `boolean-branches` | `bit` | `compare` | whether a branch can test a boolean's low bit, or must compare whole registers |
 | `unaligned-access` | `fast` | (`no`) | whether loads and stores need no alignment, at no cost, so small copies may use wide ones |
 | `flags` | `nzcv` | (none) | the flags a comparison sets and a condition reads, where an entry has no `"sets"` or `"reads"` |
@@ -203,6 +203,11 @@ features:
 | `elf-syntax`, `macho-syntax` | how assembly writes the operand, with `{s}` for the symbol (`%lo({s})`, `{s}@PAGEOFF`) |
 | `use` | `call` (resolved in place within a section), `got` (through the GOT), `data8` (a pointer in data), `eh-pcrel`, `eh-sub` and `eh-unsigned` (unwind tables' addresses), or `got-pcrel32` (a 4-byte PC-relative reference to a GOT entry: personality routines, types caught) |
 | `target` | for the disassembler: the address reached, from the instruction's address `pc` and the operand's value `v` |
+
+An instruction of two words that make one address (RISC-V's `lla`) has a
+second attribute, `"reloc-low"`: the relocation of the second word, against
+a label the object writer makes at the first. Its symbol is written bare,
+not as `"reloc"` spells it.
 
 Code uses `"reloc"` attributes. The object writers use the numbers and
 `use`. The assembly printer and the assembler use the syntax, as a template
@@ -338,7 +343,9 @@ several roles: `"role"="addi,addi12"`.
 | `load.<class>`, `store.<class>`, and `load.b/h`, `store.b/h` | spills, saves, arguments on the stack | for each file's widest scalar class (`x`, `d`), for classes wider than that (`q`), and for the sizes of arguments passed |
 | `addi`, `subi`, `addi.neg`, `addi12`, `subi12`, `addi.w`, `add`, `shli` | frame adjustment, addresses of stack slots, building large constants | `addi` and `add` |
 | `call`, `callr`, `jump`, `ret`, `trap` | calls, branches, returns, `unreachable` | yes |
-| `addr.hi`, `addr.lo`, `got.hi`, `got.lo` | the address of a global: the two halves of its address, and of its GOT entry's | `addr.*`; `got.*` with `external-via-got` |
+| `addr.hi`, `addr.lo`, `got.hi`, `got.lo` | the address of a global: the two halves of its address, and of its GOT entry's | `addr.*`; `got.*` with `external-via-got`; or the next row's |
+| `addr`, `got` | either in one instruction (x86's `lea` and `mov`, RISC-V's `lla` and `lga`) | instead of the two halves |
+| `tprel.*`, `tls.ie`, `tls.gd` | a thread-local variable's offset from the thread pointer, that offset from the GOT, and what to call `__tls_get_addr` with ([isel.md](isel.md)) | no |
 | `movz.*`, `movk.*`, `movi.zero` | AArch64's constant building | no: otherwise `lui`/`addi`/`shli` pieces are found from the constants the description allows |
 | `zext.1/8/16`, `sext.1/8/16` | extending `zeroext`/`signext` arguments and results | for the widths a program passes so |
 | `sext.32` | 32-bit values that come from elsewhere (arguments, results, inline assembly's) not marked `signext` | with `narrow-results` = `sign` |
@@ -582,7 +589,7 @@ of range does not.
 ## RISC-V RV64
 
 `targets/riscv64/` is written by `gen_riscv64.py`, from the RISC-V
-Instruction Set Manual and the ELF psABI. It has 208 instructions in these
+Instruction Set Manual and the ELF psABI. It has these
 files:
 
 | File | Contents |
@@ -595,7 +602,14 @@ files:
 | `60-recipes.ll` | 54 recipes: comparisons into registers, selects, minimum and maximum, extensions, `abs`, floating-point predicates |
 | `70-abi.ll` | the LP64D convention |
 
-Globals use the medlow model (`lui %hi`, `addi %lo`) and no GOT.
+Globals are reached PC-relative (the medany model), and through the GOT
+where another library may define them, so the same code serves a program at
+a fixed address, one loaded anywhere and a shared library. Each address is
+one entry of two words: `lla` (`auipc`, `addi`) and `lga` (`auipc`, `ld`),
+which are also the assemblers' names. The psABI's low-part relocation names
+the `auipc`, not the symbol; hence `"reloc-low"`. Thread-local variables are
+reached by local exec, initial exec (`la.tls.ie`) or general dynamic
+(`la.tls.gd`), each as its model and the module's `PIC Level` ask.
 
 A call is `call sym` and a tail call `tail sym`: one entry of two words,
 `auipc` and `jalr` (through `ra`, and `t1`), with the one relocation
@@ -657,11 +671,18 @@ found that:
 - a 32-bit value not marked `signext` (clang leaves a struct's `int` so)
   was taken to arrive sign-extended.
 
+`tests/riscv_programs.rs` runs 16 of `tests/programs/` on QEMU with a
+real C library (glibc), linker and loader: at fixed addresses, as a
+position-independent program, and as a shared library of ours that a main
+of clang's calls. It also holds our objects' code and relocations to those
+clang's assembler makes of our assembly. It needs Debian's
+`libc6-dev-riscv64-cross` and `gcc-riscv64-linux-gnu` besides, and is
+skipped without them.
+
 Not yet:
 
 - compressed instructions (C) and vectors (V) in the code generator (the
   assembler and disassembler have them);
-- position-independent code and the GOT;
 - `long double` and `_Float16` arguments.
 
 Adding V would mean:

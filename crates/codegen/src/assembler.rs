@@ -409,7 +409,7 @@ impl<'t> Assembler<'t> {
                 }
                 Kind::Sym => {
                     // As the instruction's relocation spells it.
-                    let sym = match ins.reloc {
+                    let sym = match ins.spelling {
                         Some(rk) => self.t.machine.relocs[rk.0 as usize].unspell(syntax, text)?,
                         None => text,
                     };

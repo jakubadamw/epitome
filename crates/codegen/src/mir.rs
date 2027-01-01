@@ -558,7 +558,7 @@ pub fn fill_template(t: &Target, abi: Option<&crate::abi::Abi>, i: usize, value:
             },
             (Operand::Text(s), _) => out.push_str(&s),
             // A symbol, as the relocation that fills it in writes it.
-            (Operand::Sym(s), _) => out.push_str(&match (abi, ins.reloc) {
+            (Operand::Sym(s), _) => out.push_str(&match (abi, ins.spelling) {
                 (Some(a), Some(k)) => t.machine.relocs[k.0 as usize].spell(a.syntax, &a.symbol(&s)),
                 (Some(a), None) => a.symbol(&s),
                 (None, _) => s,

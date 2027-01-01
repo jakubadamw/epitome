@@ -3085,6 +3085,25 @@ impl<'a, 'b> Sel<'a, 'b> {
                     self.push(MInst::new(self.t.by_role("tls.ie"), vec![MOp::Reg(d), MOp::Sym(name)]));
                     return Ok(());
                 }
+                // A thread-local variable's address, asked of the C library
+                // for its module and offset in the GOT (general dynamic).
+                "llvm.epitome.tls.gd" => {
+                    let Value::Const(c) = args[0].value else { return self.err("llvm.epitome.tls.gd of a value") };
+                    let Some((g, 0)) = prepare::const_address(self.cx, c) else {
+                        return self.err("llvm.epitome.tls.gd of something not a variable");
+                    };
+                    let name = self.cx.m.global(g).name.clone().unwrap_or_default();
+                    let r = inst.result.ok_or("llvm.epitome.tls.gd without a result")?;
+                    let (arg, result) = (self.mf.abi.args[0], self.mf.abi.result);
+                    self.push(MInst::new(self.t.by_role("tls.gd"), vec![MOp::Reg(Reg::P(arg)), MOp::Sym(name)]));
+                    let mut call = MInst::new(self.t.by_role("call"), vec![MOp::Sym("__tls_get_addr".into())]);
+                    call.imp_uses = vec![arg];
+                    call.imp_defs = self.mf.abi.all_clobbers();
+                    self.push(call);
+                    let d = self.vreg_of(r);
+                    self.push(MInst::copy(Reg::V(d), Reg::P(result)));
+                    return Ok(());
+                }
                 // An ELF thread-local variable's offset from the thread
                 // pointer, from its descriptor (see
                 // `prepare::thread_locals`): the sequence linkers know, in

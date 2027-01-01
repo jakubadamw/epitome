@@ -267,7 +267,7 @@ pub fn read(t: &Target, m: &Model, code: &[u8], offset: u64) -> Result<(Inst, us
     let (i, env, len) = mir::decode(t, rest).ok_or_else(|| format!("{offset:#x}: not an instruction"))?;
     let ins = &t.instrs[i];
     let label = |a: u64| format!("{a:#x}");
-    let (text, _) = crate::objdump::instruction(t, rest, offset, None, false, &label, &|_| ());
+    let (text, _) = crate::objdump::instruction(t, rest, offset, None, None, false, &label, &|_| ());
     // The template's operands, split at the commas outside parentheses.
     let (mnemonic, args) = ins.asm.split_once(' ').unwrap_or((&ins.asm, ""));
     let mut parts = Vec::new();

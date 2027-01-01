@@ -76,6 +76,12 @@ pub fn link_riscv64(objects: &[Vec<u8>], base: u64, stub_base: u64, stubs: &[&st
         }
     }
     let read32 = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    // The global offset table, after everything else: a word for each
+    // address asked of it. And each PC-relative address's distance, by
+    // where its high part is, which its low part's relocation names.
+    let mut got: HashMap<u64, u64> = HashMap::new();
+    let mut high: HashMap<u64, u64> = HashMap::new();
+    let mut low: Vec<(usize, u64, u32)> = Vec::new();
     let bits = |w: u32, hi: u32, lo: u32| (w >> lo) & ((1u32 << (hi - lo + 1)) - 1);
     for (fi, f) in files.iter().enumerate() {
         for (si, s) in f.sections.iter().enumerate() {
@@ -123,13 +129,27 @@ pub fn link_riscv64(objects: &[Vec<u8>], base: u64, stub_base: u64, stubs: &[&st
                         write32(&mut bytes, o, (insn & 0xfff) | (hi << 12));
                         bytes[o + 4..o + 8].copy_from_slice(&((next & 0x000f_ffff) | (lo << 20)).to_le_bytes());
                     }
+                    // R_RISCV_GOT_HI20, PCREL_HI20
+                    20 | 23 => {
+                        let to = match r.rel_type {
+                            20 => *got.entry(target).or_insert_with(|| {
+                                bytes.resize(bytes.len().next_multiple_of(8), 0);
+                                bytes.extend_from_slice(&target.to_le_bytes());
+                                base + bytes.len() as u64 - 8
+                            }),
+                            _ => target,
+                        };
+                        let off = to.wrapping_sub(p);
+                        high.insert(p, off);
+                        write32(&mut bytes, o, (insn & 0xfff) | ((off.wrapping_add(0x800) >> 12) as u32 & 0xfffff) << 12);
+                    }
+                    // R_RISCV_PCREL_LO12_I, PCREL_LO12_S: once every high
+                    // part is known.
+                    24 | 25 => low.push((o, target, r.rel_type)),
                     // R_RISCV_HI20, LO12_I, LO12_S
                     26 => write32(&mut bytes, o, (insn & 0xfff) | ((target.wrapping_add(0x800) >> 12) as u32 & 0xfffff) << 12),
-                    27 => write32(&mut bytes, o, (insn & 0x000f_ffff) | ((target as u32 & 0xfff) << 20)),
-                    28 => {
-                        let lo = target as u32 & 0xfff;
-                        write32(&mut bytes, o, (insn & 0x01ff_f07f) | ((lo >> 5) << 25) | ((lo & 31) << 7));
-                    }
+                    27 => write32(&mut bytes, o, low_i(insn, target)),
+                    28 => write32(&mut bytes, o, low_s(insn, target)),
                     // R_RISCV_RELAX: nothing is relaxed.
                     51 => {}
                     t => return Err(format!("RISC-V relocation type {t} is not supported in a flat image")),
@@ -137,11 +157,26 @@ pub fn link_riscv64(objects: &[Vec<u8>], base: u64, stub_base: u64, stubs: &[&st
             }
         }
     }
+    for (o, label, rel_type) in low {
+        let off = *high.get(&label).ok_or("the low part of an address without its high part")?;
+        let insn = read32(&bytes, o);
+        write32(&mut bytes, o, if rel_type == 24 { low_i(insn, off) } else { low_s(insn, off) });
+    }
     let symbols = order.into_iter().map(|n| {
         let a = globals[&n];
         (n, a)
     });
     Ok(FlatImage { base, bytes, symbols: symbols.collect() })
+}
+
+/// The instruction `insn`, of I type or S, with the low 12 bits of `v`.
+fn low_i(insn: u32, v: u64) -> u32 {
+    (insn & 0x000f_ffff) | ((v as u32 & 0xfff) << 20)
+}
+
+fn low_s(insn: u32, v: u64) -> u32 {
+    let lo = v as u32 & 0xfff;
+    (insn & 0x01ff_f07f) | ((lo >> 5) << 25) | ((lo & 31) << 7)
 }
 
 fn write32(bytes: &mut [u8], o: usize, v: u32) {

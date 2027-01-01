@@ -1068,6 +1068,121 @@ fn neon_intrinsics(cx: &mut Ctx, f: &mut Function) {
     }
 }
 
+/// Whether the module's flag `name` is there and not zero (`PIC Level`,
+/// set for a shared library's code; `PIE Level`, too for a program's that
+/// may be loaded anywhere).
+fn module_flag(m: &Module, name: &str) -> bool {
+    let node = |id: Option<MdId>| id.map(|x| &m.metadata[x.index()].data);
+    m.named_metadata.iter().filter(|n| n.name == "llvm.module.flags").flat_map(|n| &n.ops).any(|&op| {
+        let Some(Metadata::Tuple { ops, .. }) = node(Some(op)) else { return false };
+        let [_, key, value] = ops.as_slice() else { return false };
+        matches!(node(*key), Some(Metadata::String(s)) if s == name.as_bytes())
+            && matches!(node(*value), Some(Metadata::Value(Value::Const(c)))
+                if matches!(&m.constant(*c).kind, ConstKind::Int(a) if a.low_u64() != 0))
+    })
+}
+
+/// The thread-local model of variable `v`, where a machine has code for
+/// each: the one it names if it names one (a local-dynamic one is done as
+/// general dynamic); else general dynamic in a shared library's code
+/// (position-independent, and not only a program's), and in a program's,
+/// local exec where the variable is the program's own and initial exec
+/// where a library may define it.
+fn tls_model(cx: &Ctx, v: Value) -> ThreadLocal {
+    let var = match v {
+        Value::Const(c) => const_address(cx, c).map(|(g, _)| cx.m.global(g)),
+        _ => None,
+    };
+    let Some(var) = var else { return ThreadLocal::GeneralDynamic };
+    match var.props.thread_local {
+        Some(model @ (ThreadLocal::InitialExec | ThreadLocal::LocalExec)) => return model,
+        Some(ThreadLocal::LocalDynamic) => return ThreadLocal::GeneralDynamic,
+        _ => {}
+    }
+    let own = var.props.dso_local || matches!(&var.kind, GlobalKind::Variable(x) if x.init.is_some());
+    match module_flag(cx.m, "PIC Level") && !module_flag(cx.m, "PIE Level") {
+        true => ThreadLocal::GeneralDynamic,
+        false if own => ThreadLocal::LocalExec,
+        false => ThreadLocal::InitialExec,
+    }
+}
+
+/// Thread-local variables named as other globals are, without
+/// `llvm.threadlocal.address` (clang names so the guard of those with
+/// constructors): the intrinsic's result, and the constant's offset from
+/// it, just before the use (or, for a phi's, at the end of the block it is
+/// from). What is left naming one is the intrinsic.
+fn name_thread_locals(cx: &mut Ctx, f: &mut Function) {
+    let names_one = |cx: &Ctx, v: &Value| {
+        let Value::Const(c) = v else { return None };
+        let (g, off) = const_address(cx, *c)?;
+        let ty = cx.m.constant(*c).ty;
+        let plain = matches!(cx.m.types.get(ty), Type::Ptr { .. } | Type::Int(_));
+        (plain && cx.m.global(g).props.thread_local.is_some()).then_some((g, off, ty))
+    };
+    let address = |cx: &mut Ctx, f: &mut Function, (g, off, ty): (GlobalId, i64, TypeId)| {
+        let (ptr, i8t, i64t) = (cx.m.types.ptr(0), cx.m.types.int(8), cx.m.types.int(64));
+        let var = Value::Const(cx.m.consts.intern(Constant { ty: ptr, kind: ConstKind::Global(g) }));
+        let mut s = Seq { f, new: Vec::new() };
+        let mut x = call_intrinsic(cx, &mut s, "llvm.threadlocal.address.p0", vec![var], ptr);
+        if off != 0 {
+            let indices = vec![cx.int(i64t, off)].into();
+            x = s.op(Op::Gep { flags: Default::default(), source_ty: i8t, ptr: x, indices }, ptr);
+        }
+        if matches!(cx.m.types.get(ty), Type::Int(_)) {
+            x = s.cast(CastOp::PtrToInt, x, ty);
+        }
+        (x, s.new)
+    };
+    for b in f.layout.clone() {
+        let mut k = 0;
+        while k < f.blocks[b.index()].insts.len() {
+            let i = f.blocks[b.index()].insts[k];
+            k += 1;
+            let mut any = false;
+            f.insts[i.index()].op.for_each_value(|v| any |= names_one(cx, v).is_some());
+            if !any {
+                continue;
+            }
+            let mut op = f.insts[i.index()].op.clone();
+            match &mut op {
+                Op::Call(call)
+                    if callee_name(cx.m, call).is_some_and(|n| n.starts_with("llvm.threadlocal.address.")) =>
+                {
+                    continue;
+                }
+                // (Each block's once, as it may be there twice, and must
+                // then give the same value.)
+                Op::Phi { incoming, .. } => {
+                    let mut done: Vec<(Value, BlockId, Value)> = Vec::new();
+                    for (v, pred) in incoming {
+                        let Some(var) = names_one(cx, v) else { continue };
+                        if let Some(d) = done.iter().find(|d| d.0 == *v && d.1 == *pred) {
+                            *v = d.2;
+                            continue;
+                        }
+                        let (x, new) = address(cx, f, var);
+                        let insts = &mut f.blocks[pred.index()].insts;
+                        let end = insts.len() - 1;
+                        insts.splice(end..end, new);
+                        done.push((*v, *pred, x));
+                        *v = x;
+                    }
+                }
+                op => op.for_each_value_mut(|v| {
+                    let Some(var) = names_one(cx, v) else { return };
+                    let (x, new) = address(cx, f, var);
+                    let n = new.len();
+                    f.blocks[b.index()].insts.splice(k - 1..k - 1, new);
+                    k += n;
+                    *v = x;
+                }),
+            }
+            f.insts[i.index()].op = op;
+        }
+    }
+}
+
 /// The address of a thread-local variable, where the machine reaches them
 /// by Mach-O's descriptors (`tlv.hi` and `tlv.lo`): its descriptor's
 /// address (`llvm.epitome.tlv`), then a call of the descriptor's first
@@ -1081,12 +1196,16 @@ fn neon_intrinsics(cx: &mut Ctx, f: &mut Function) {
 /// program).
 ///
 /// Where the machine has neither, but has offsets from the thread pointer
-/// (`tprel.*`, as RISC-V's code is a program's): the variable's address
-/// as that sum (`llvm.epitome.tprel`). Or, with the offset in the GOT
-/// (`tls.ie`, initial exec: x86's for programs and the libraries they
-/// load), the thread pointer plus that (`llvm.epitome.tls.ie`).
+/// (`tprel.*`, RISC-V's): the variable's address as that sum
+/// (`llvm.epitome.tprel`). Or, with the offset in the GOT (`tls.ie`,
+/// initial exec: x86's for programs and the libraries they load), the
+/// thread pointer plus that (`llvm.epitome.tls.ie`). Or, for a library
+/// loaded at any time, by calling the C library's `__tls_get_addr`
+/// (`tls.gd`, general dynamic; `llvm.epitome.tls.gd`). A machine with all
+/// three uses for each variable the one its model asks for (`tls_model`).
 fn thread_locals(cx: &mut Ctx, f: &mut Function) {
     if let Some(name) = cx.tls_call.clone() {
+        name_thread_locals(cx, f);
         let ptr = cx.m.types.ptr(0);
         for b in f.layout.clone() {
             let mut k = 0;
@@ -1119,10 +1238,12 @@ fn thread_locals(cx: &mut Ctx, f: &mut Function) {
     });
     let elf = !darwin && cx.t.role("tlsdesc.call").is_some();
     let tprel = !darwin && !elf && cx.t.role("tprel.hi").is_some();
+    let all = tprel && cx.t.role("tls.ie").is_some() && cx.t.role("tls.gd").is_some();
     let ie = !darwin && !elf && !tprel && cx.t.role("tls.ie").is_some();
     if !elf && !tprel && !ie && (!darwin || cx.t.role("tlv.hi").is_none()) {
         return;
     }
+    name_thread_locals(cx, f);
     let ptr = cx.m.types.ptr(0);
     let blocks: Vec<BlockId> = f.layout.clone();
     for b in blocks {
@@ -1140,8 +1261,14 @@ fn thread_locals(cx: &mut Ctx, f: &mut Function) {
             let var = call.args[0].value;
             let r = f.insts[i.index()].result.unwrap();
             let mut s = Seq { f, new: Vec::new() };
-            if tprel {
-                let addr = call_intrinsic(cx, &mut s, "llvm.epitome.tprel", vec![var], ptr);
+            let model = match tprel {
+                true if all => tls_model(cx, var),
+                true => ThreadLocal::LocalExec,
+                false => ThreadLocal::InitialExec,
+            };
+            if tprel && model != ThreadLocal::InitialExec {
+                let how = if model == ThreadLocal::LocalExec { "llvm.epitome.tprel" } else { "llvm.epitome.tls.gd" };
+                let addr = call_intrinsic(cx, &mut s, how, vec![var], ptr);
                 s.f.replace_uses(Value::Local(r), addr);
                 let new = std::mem::take(&mut s.new);
                 let n = new.len();
@@ -1149,9 +1276,9 @@ fn thread_locals(cx: &mut Ctx, f: &mut Function) {
                 k += n;
                 continue;
             }
-            if elf || ie {
+            if elf || ie || tprel {
                 let i64t = cx.m.types.int(64);
-                let how = if ie { "llvm.epitome.tls.ie" } else { "llvm.epitome.tlsdesc" };
+                let how = if !elf { "llvm.epitome.tls.ie" } else { "llvm.epitome.tlsdesc" };
                 let off = call_intrinsic(cx, &mut s, how, vec![var], i64t);
                 let tp = call_intrinsic(cx, &mut s, "llvm.thread.pointer.p0", vec![], ptr);
                 let i8t = cx.m.types.int(8);

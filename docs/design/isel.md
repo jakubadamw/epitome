@@ -473,8 +473,26 @@ In Mach-O a thread-local variable's symbol names a descriptor in
 keeps, and its initial value, in `__thread_data`). Its address in the
 running thread is a call of the descriptor's first word with the
 descriptor, whose address the roles `tlv.hi` and `tlv.lo` load
-(`@TLVPPAGE`, `@TLVPPAGEOFF`); the call is taken as an ordinary one. ELF's
-thread-local variables are not supported yet.
+(`@TLVPPAGE`, `@TLVPPAGEOFF`); the call is taken as an ordinary one.
+
+ELF has four ways, and the description's roles say which a machine has:
+
+- a descriptor (`tlsdesc.*`, AArch64's), right for any variable;
+- its offset from the thread pointer in the instructions (`tprel.*`, local
+  exec): only for a program's own variables;
+- that offset from the GOT (`tls.ie`, initial exec; x86-64's): for a program
+  and the libraries it starts with;
+- a call of `__tls_get_addr` with the address of a GOT entry (`tls.gd`,
+  general dynamic): for any.
+
+RISC-V has the last three, and `prepare::tls_model` picks for each
+variable: the model it names, or general dynamic where the module's flags
+say it is a shared library's code (`PIC Level` and no `PIE Level`), or else
+local exec if it is defined here and initial exec if not.
+
+A variable may also be named directly, without `llvm.threadlocal.address`,
+which means the same (clang names so the guard of variables with
+constructors). `prepare::name_thread_locals` puts the intrinsic there first.
 
 ### Redundant compares
 

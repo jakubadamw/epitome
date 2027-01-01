@@ -16,7 +16,7 @@ clang's builds do. Unwind tables (`.eh_frame`): **Done**. Exception
 tables: **Done** for Mach-O, run; **Done** for ELF, checked against the
 assemblers but not run (nothing here runs Linux programs). Thread-local
 variables: **Done** (Mach-O's descriptors; ELF's by TLSDESC on AArch64,
-local-exec offsets on RISC-V). Compact unwind and debug info: **Later**.
+local exec, initial exec or general dynamic on RISC-V, run). Compact unwind and debug info: **Later**.
 
 ## Sources
 

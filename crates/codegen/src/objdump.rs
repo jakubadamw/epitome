@@ -330,18 +330,19 @@ pub fn contents(img: &Image) -> String {
 
 /// How assembly writes a relocation's symbol in an instruction, as the
 /// description spells it.
-fn reloc_operand(m: &Machine, r: &ImageReloc, macho: bool) -> String {
+fn reloc_operand(m: &Machine, spelling: Option<RelocKind>, r: &ImageReloc, macho: bool) -> String {
     let t = target_text(r);
     let syntax = if macho { Syntax::MachO } else { Syntax::Elf };
-    match r.kind {
+    match spelling {
         Some(k) => m.relocs[k.0 as usize].spell(syntax, &t),
         None => t,
     }
 }
 
 /// The instruction at the start of `bytes`, when a relocation of `kind`
-/// fills it in.
-fn decode_reloc(t: &Target, bytes: &[u8], kind: RelocKind) -> Option<(usize, Env, usize)> {
+/// fills it in, and its second word one of `low`, if that is the low part
+/// of an address whose high part is here.
+fn decode_reloc(t: &Target, bytes: &[u8], kind: RelocKind, low: Option<RelocKind>) -> Option<(usize, Env, usize)> {
     // Relocations an object file numbers alike are one to it (Mach-O's
     // BRANCH26 is both a call's and a tail call's).
     let defs = &t.machine.relocs;
@@ -356,11 +357,16 @@ fn decode_reloc(t: &Target, bytes: &[u8], kind: RelocKind) -> Option<(usize, Env
     // (x86's `movq sym@GOTPCREL(%rip)`).
     let cands: Vec<(usize, usize)> =
         t.decode_candidates(bytes).into_iter().filter(|&(i, _)| t.instrs[i].reloc.is_some_and(alike)).collect();
-    [true, false].into_iter().find_map(|reading| {
-        cands
-            .iter()
-            .filter(|&&(i, _)| t.instrs[i].decode == reading)
-            .find_map(|&(i, alt)| t.instrs[i].decode_alt(bytes, alt).map(|(env, len)| (i, env, len)))
+    // (A pair of words that is one instruction, before its first word
+    // alone.)
+    let lows = [low, None];
+    lows[usize::from(low.is_none())..].iter().find_map(|&low| {
+        [true, false].into_iter().find_map(|reading| {
+            cands
+                .iter()
+                .filter(|&&(i, _)| t.instrs[i].decode == reading && t.instrs[i].reloc_low == low)
+                .find_map(|&(i, alt)| t.instrs[i].decode_alt(bytes, alt).map(|(env, len)| (i, env, len)))
+        })
     })
 }
 
@@ -467,8 +473,15 @@ pub fn disassemble(t: &Target, img: &Image, show_relocs: bool) -> String {
                         r.addend = 0;
                     }
                 };
-                instruction(t, rest, addr, relocs.first().copied(), img.macho, &label, &named)
+                // The low part of an address whose high part is here: its
+                // relocation is against this place.
+                let low = by_offset[from..]
+                    .iter()
+                    .find(|r| r.offset == off + 4 && here.iter().any(|x| x.0 == addr && x.2 == r.target))
+                    .and_then(|r| r.kind);
+                instruction(t, rest, addr, relocs.first().copied(), low, img.macho, &label, &named)
             };
+            let relocs = by_offset[from..].iter().take_while(|r| r.offset < off + len as u64);
             // A word as a word, as other disassemblers show one, and RISC-V's
             // compressed instructions as halfwords; other lengths as their
             // bytes.
@@ -663,12 +676,13 @@ pub fn instruction(
     bytes: &[u8],
     pc: u64,
     reloc: Option<&ImageReloc>,
+    low: Option<RelocKind>,
     macho: bool,
     label: &dyn Fn(u64) -> String,
     named: &dyn Fn(&mut ImageReloc),
 ) -> (String, usize) {
     let decoded = match reloc.and_then(|r| r.kind) {
-        Some(k) => decode_reloc(t, bytes, k).or_else(|| mir::decode(t, bytes)),
+        Some(k) => decode_reloc(t, bytes, k, low).or_else(|| mir::decode(t, bytes)),
         None => mir::decode(t, bytes),
     };
     let Some((i, env, len)) = decoded else {
@@ -696,7 +710,8 @@ pub fn instruction(
                     let mut r = r.clone();
                     r.addend -= bias;
                     named(&mut r);
-                    Operand::Text(reloc_operand(&t.machine, &r, macho))
+                    let spelling = r.kind.filter(|_| ins.reloc_low.is_none());
+                    Operand::Text(reloc_operand(&t.machine, spelling, &r, macho))
                 }
                 None => match ins.reloc.and_then(|kind| t.machine.relocs[kind.0 as usize].reaches(pc, v)) {
                     Some(a) => Operand::Text(label(a)),
