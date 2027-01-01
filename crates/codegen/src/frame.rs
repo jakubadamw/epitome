@@ -12,9 +12,10 @@
 //! than the stack pointer is (a `__m256` whose address is taken, Rust's
 //! `repr(align(64))`), `sp` is rounded down after the saves, and the
 //! caller's frame is addressed from the frame pointer, which keeps where
-//! the saves are (`realigns`; where the return address is on the stack, as
-//! x86's is). And a frame of a page or more, in a function that asks for it
-//! (`"probe-stack"`), is made a page at a time, each touched (`grow`).
+//! the saves are (`realigns`): such a function has a frame record whether
+//! or not it makes calls (`record_ends`). And a frame of a page or more, in
+//! a function that asks for it (`"probe-stack"`), is made a page at a time,
+//! each touched (`grow`).
 //!
 //! A function with slots of scalable values (SVE's, a vector length each,
 //! whatever the machine's is) has them between the rest and the saves; see
@@ -42,7 +43,69 @@ pub fn probe_of(m: &epitome_ir::module::Module, attrs: &[epitome_ir::module::Att
 /// convention's alignment (`MFunc::align`), and can the description do it
 /// (role `frame.andi`)?
 pub fn realigns(t: &Target, f: &MFunc) -> bool {
-    f.abi.ra_on_stack && f.align > f.abi.stack_align && t.role("frame.andi").is_some()
+    f.align > f.abi.stack_align && t.role("frame.andi").is_some()
+}
+
+/// `sp` moved down by `amount` and then to a multiple of `align`. Where the
+/// convention keeps a far-scratch register, that holds `sp` less `amount`
+/// in between: the instruction that rounds may not read `sp` (AArch64's
+/// `and` writes it, but reads `xzr` by its number), and it is no more of
+/// them.
+fn round_down(t: &Target, f: &MFunc, out: &mut Vec<MInst>, amount: i64, align: i64) -> Result<(), String> {
+    let sp = t.machine.sp;
+    let r = |n: u8| MOp::Reg(Reg::P(n));
+    let from = match f.abi.far_scratch {
+        Some(tmp) => {
+            adjust(t, out, tmp, sp, -amount, &f.abi.scratch)?;
+            tmp
+        }
+        None => {
+            if amount > 0 {
+                adjust(t, out, sp, sp, -amount, &f.abi.scratch)?;
+            }
+            sp
+        }
+    };
+    let andi = t.by_role("frame.andi");
+    if t.instrs[andi].fits(&[None, None, Some(-align)]) {
+        out.push(MInst::new(andi, vec![r(sp), r(from), MOp::Imm(-align)]));
+        return Ok(());
+    }
+    // More than its immediate holds (RISC-V's, from 4096): in a register.
+    let and = t.role("frame.and").ok_or_else(|| format!("{}: no instruction aligns sp to {align}", f.name))?;
+    let mask = *f.abi.scratch.first().ok_or_else(|| format!("no scratch register to align sp{NEEDS_SCRATCH}"))?;
+    constant(t, out, mask, -align)?;
+    out.push(MInst::new(and, vec![r(sp), r(from), r(mask)]));
+    Ok(())
+}
+
+/// The top of a frame that is addressed from the frame pointer because what
+/// is below is not of a known size, where the return address is in a
+/// register: the saved registers, then the frame record, where the frame
+/// pointer points. Returned with its size: the instructions that make it,
+/// after which the CFA is the frame pointer's, and those that undo it and
+/// all below it.
+fn record_ends(t: &Target, f: &MFunc, saved: &[u8]) -> Result<(Vec<MInst>, Vec<MInst>, i64), String> {
+    let (fp, lr, sp) = (f.abi.fp, f.abi.lr, t.machine.sp);
+    let align = f.abi.stack_align;
+    let top = (8 * saved.len() as i64 + 16 + align - 1) / align * align;
+    let fp_at = top - 16;
+    let mut slots = vec![(fp, fp_at), (lr, fp_at + 8)];
+    slots.extend(saved.iter().enumerate().map(|(k, &r)| (r, 8 * k as i64)));
+    let (saves, restores) = save_restore(t, &slots);
+    let cfi = |c: Cfi| MInst { op: Opcode::Cfi(c), ..MInst::new(0, vec![]) };
+    let mut prologue = Vec::new();
+    adjust(t, &mut prologue, sp, sp, -top, &f.abi.scratch)?;
+    prologue.push(cfi(Cfi::DefCfaOffset(top)));
+    prologue.extend(saves);
+    prologue.extend(slots.iter().map(|&(reg, at)| cfi(Cfi::Offset(reg, at - top))));
+    adjust(t, &mut prologue, fp, sp, fp_at, &f.abi.scratch)?;
+    prologue.push(cfi(Cfi::DefCfa(fp, 16)));
+    let mut epilogue = Vec::new();
+    adjust(t, &mut epilogue, sp, fp, -fp_at, &f.abi.scratch)?;
+    epilogue.extend(restores);
+    adjust(t, &mut epilogue, sp, sp, top, &f.abi.scratch)?;
+    Ok((prologue, epilogue, top))
 }
 
 /// `sp` moved down by `amount`, the CFA being `cfa` above it after that,
@@ -153,7 +216,7 @@ pub fn lower(t: &Target, f: &mut MFunc) -> Result<(), String> {
     // With the return address on the stack (x86), the call pushed it: no
     // record, and the frame keeps sp aligned below its 8 bytes.
     let ra = f.abi.ra_on_stack;
-    let record = if calls && !ra { 16 } else { 0 };
+    let record = if (calls || realign.is_some()) && !ra { 16 } else { 0 };
     let align = f.abi.stack_align;
     let size = if !ra {
         (off + record + align - 1) / align * align
@@ -186,7 +249,7 @@ pub fn lower(t: &Target, f: &mut MFunc) -> Result<(), String> {
                         at = Some(k);
                     }
                     // (From the frame pointer, if sp was rounded down: the
-                    // caller's, then the return address, are between.)
+                    // caller's, and the return address, are between.)
                     MOp::Incoming(o) => {
                         *op = MOp::Imm(if realign.is_some() { 16 + *o } else { cfa + *o });
                         at = Some(k);
@@ -257,37 +320,47 @@ pub fn lower(t: &Target, f: &mut MFunc) -> Result<(), String> {
     // Where the prologue has a loop to touch the frame's pages.
     let mut looped = None;
     let (prologue, mut epilogue) = if let Some(align) = realign {
-        // The frame pointer, which keeps where it was pushed; the other
+        // The frame pointer, which keeps where it was saved, and the other
         // saves below it; then the slots, and sp rounded down.
-        let with = |role: Option<usize>, r: u8| {
-            role.map(|i| MInst::new(i, vec![MOp::Reg(Reg::P(r))]))
-                .ok_or_else(|| format!("{}: no instruction pushes a saved register of an aligned frame", f.name))
-        };
         let addi = t.by_role("addi");
         let reg = |r: u8| MOp::Reg(Reg::P(r));
-        let mut prologue = vec![with(push(fp_reg), fp_reg)?, cfi(Cfi::DefCfaOffset(16)), cfi(Cfi::Offset(fp_reg, -16))];
-        prologue.push(MInst::new(addi, vec![reg(fp_reg), reg(sp), MOp::Imm(0)]));
-        prologue.push(cfi(Cfi::DefCfa(fp_reg, 16)));
-        for (k, &r) in saved.iter().enumerate() {
-            prologue.push(with(push(r), r)?);
-            prologue.push(cfi(Cfi::Offset(r, -24 - 8 * k as i64)));
-        }
+        let (mut prologue, epilogue) = if ra {
+            let with = |role: Option<usize>, r: u8| {
+                role.map(|i| MInst::new(i, vec![MOp::Reg(Reg::P(r))]))
+                    .ok_or_else(|| format!("{}: no instruction pushes a saved register of an aligned frame", f.name))
+            };
+            let mut prologue =
+                vec![with(push(fp_reg), fp_reg)?, cfi(Cfi::DefCfaOffset(16)), cfi(Cfi::Offset(fp_reg, -16))];
+            prologue.push(MInst::new(addi, vec![reg(fp_reg), reg(sp), MOp::Imm(0)]));
+            prologue.push(cfi(Cfi::DefCfa(fp_reg, 16)));
+            for (k, &r) in saved.iter().enumerate() {
+                prologue.push(with(push(r), r)?);
+                prologue.push(cfi(Cfi::Offset(r, -24 - 8 * k as i64)));
+            }
+            let mut epilogue = Vec::new();
+            adjust(t, &mut epilogue, sp, fp_reg, -8 * saved.len() as i64, &f.abi.scratch)?;
+            for &r in saved.iter().rev().chain(&[fp_reg]) {
+                epilogue.push(with(pop(r), r)?);
+            }
+            (prologue, epilogue)
+        } else {
+            let (prologue, epilogue, _) = record_ends(t, f, &saved)?;
+            (prologue, epilogue)
+        };
         let rest = (save_at.first().map_or(off, |s| s.1) + 15) / 16 * 16;
-        looped = grow(t, f, &mut prologue, rest, None)?;
-        prologue.push(MInst::new(t.by_role("frame.andi"), vec![reg(sp), reg(sp), MOp::Imm(-align)]));
+        let probed = f.probe.zip(t.role("frame.touch"));
+        if probed.is_some() {
+            looped = grow(t, f, &mut prologue, rest, None)?;
+        }
+        round_down(t, f, &mut prologue, if probed.is_some() { 0 } else { rest }, align)?;
         // (Rounding may take it past another page.)
-        if let (Some(page), Some(touch)) = (f.probe, t.role("frame.touch"))
+        if let Some((page, touch)) = probed
             && rest % page + align >= page
         {
             prologue.push(MInst::new(touch, vec![reg(sp), MOp::Imm(0)]));
         }
         if let Some(b) = base {
             prologue.push(MInst::new(addi, vec![reg(b), reg(sp), MOp::Imm(0)]));
-        }
-        let mut epilogue = Vec::new();
-        adjust(t, &mut epilogue, sp, fp_reg, -8 * saved.len() as i64, &f.abi.scratch)?;
-        for &r in saved.iter().rev().chain(&[fp_reg]) {
-            epilogue.push(with(pop(r), r)?);
         }
         (prologue, epilogue)
     } else if pushing {
@@ -473,12 +546,13 @@ pub fn lower(t: &Target, f: &mut MFunc) -> Result<(), String> {
 /// are addressed from it; sp is moved by vector lengths with `addvl`
 /// (role `addvl`). A scalable slot is addressed in vector lengths, from
 /// `sp + fixed` (made in a scratch register where `fixed` is not 0): `ldr
-/// z0, [x16, #k, mul vl]`.
+/// z0, [x16, #k, mul vl]`. Where the other slots ask for more alignment than
+/// `sp` has, it is rounded down last (`realigns`).
 fn scalable_frame(t: &Target, f: &mut MFunc, saved: Vec<u8>, base: Option<u8>) -> Result<(), String> {
     if base.is_some() || f.abi.ra_on_stack {
         return Err(format!("{}: slots of scalable values in a frame whose sp moves are not supported yet", f.name));
     }
-    let (fp_reg, lr_reg, sp) = (f.abi.fp, f.abi.lr, t.machine.sp);
+    let (fp_reg, sp) = (f.abi.fp, t.machine.sp);
     let addvl = t.role("addvl").ok_or("no instruction has role addvl")?;
     // The other slots, as `lower` lays them out; the scalable ones numbered.
     let mut off: i64 = f.out_size;
@@ -499,8 +573,7 @@ fn scalable_frame(t: &Target, f: &mut MFunc, saved: Vec<u8>, base: Option<u8>) -
     }
     let align = f.abi.stack_align;
     let fixed = (off + align - 1) / align * align;
-    let top = (8 * saved.len() as i64 + 16 + align - 1) / align * align;
-    let fp_at = top - 16;
+    let (mut prologue, epilogue, top) = record_ends(t, f, &saved)?;
     f.frame_size = top + fixed;
     // Frame offsets: in bytes from sp, in vector lengths from sp + fixed,
     // and from x29 (where the CFA is 16 above).
@@ -549,10 +622,6 @@ fn scalable_frame(t: &Target, f: &mut MFunc, saved: Vec<u8>, base: Option<u8>) -
             b.insts.push(inst);
         }
     }
-    let cfi = |c: Cfi| MInst { op: Opcode::Cfi(c), ..MInst::new(0, vec![]) };
-    let mut slots = vec![(fp_reg, fp_at), (lr_reg, fp_at + 8)];
-    slots.extend(saved.iter().enumerate().map(|(k, &r)| (r, 8 * k as i64)));
-    let (saves, restores) = save_restore(t, &slots);
     // By vector lengths, as many at a time as addvl's immediate holds.
     let by_lengths = |out: &mut Vec<MInst>, mut v: i64| {
         while v != 0 {
@@ -561,21 +630,12 @@ fn scalable_frame(t: &Target, f: &mut MFunc, saved: Vec<u8>, base: Option<u8>) -
             v -= step;
         }
     };
-    let mut prologue = Vec::new();
-    adjust(t, &mut prologue, sp, sp, -top, &f.abi.scratch)?;
-    prologue.push(cfi(Cfi::DefCfaOffset(top)));
-    prologue.extend(saves);
-    prologue.extend(slots.iter().map(|&(reg, at)| cfi(Cfi::Offset(reg, at - top))));
-    adjust(t, &mut prologue, fp_reg, sp, fp_at, &f.abi.scratch)?;
-    prologue.push(cfi(Cfi::DefCfa(fp_reg, 16)));
     by_lengths(&mut prologue, -n);
-    if fixed > 0 {
+    if realigns(t, f) {
+        round_down(t, f, &mut prologue, fixed, f.align)?;
+    } else if fixed > 0 {
         adjust(t, &mut prologue, sp, sp, -fixed, &f.abi.scratch)?;
     }
-    let mut epilogue = Vec::new();
-    adjust(t, &mut epilogue, sp, fp_reg, -fp_at, &f.abi.scratch)?;
-    epilogue.extend(restores);
-    adjust(t, &mut epilogue, sp, sp, top, &f.abi.scratch)?;
     let leaves = |inst: &MInst| matches!(inst.op, Opcode::Instr(k) if t.has_role(k, "ret") || t.has_role(k, "tailcall") || t.has_role(k, "tailcallr"));
     for b in &mut f.blocks {
         let old = std::mem::take(&mut b.insts);
@@ -668,7 +728,8 @@ fn adjust(t: &Target, out: &mut Vec<MInst>, dst: u8, src: u8, amount: i64, scrat
         let scratch =
             *scratch.first().ok_or_else(|| format!("no scratch register for a large frame{NEEDS_SCRATCH}"))?;
         constant(t, out, scratch, amount)?;
-        let add = t.role("add").ok_or("no \"add\" instruction for a large frame")?;
+        // (One that may take sp, where plain "add" cannot.)
+        let add = t.role("far-add").or_else(|| t.role("add")).ok_or("no \"add\" instruction for a large frame")?;
         out.push(MInst::new(add, vec![r(dst), r(src), r(scratch)]));
         return Ok(());
     };

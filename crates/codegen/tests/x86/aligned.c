@@ -50,7 +50,8 @@ void vector(float *p, int i) {
     v8f a;
     __builtin_memcpy(&a, p, sizeof a);
     volatile v8f b = a + 1;
-    long s = see((const void *)&b, 32);
+    // (Aligned to 32 but for AArch64, where clang has vectors at 16.)
+    long s = see((const void *)&b, _Alignof(v8f));
     v8f r = b * (float)(s + b[i]);
     __builtin_memcpy(p, &r, sizeof r);
 }

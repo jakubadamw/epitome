@@ -325,7 +325,7 @@ for name, ir, f3 in [("AND", "and", "111"), ("OR", "or", "110"), ("XOR", "xor", 
         cls = "w" if c != "x" else "x"
         w(define(ty, f"{name}{'' if c == 'x' else c}", f'{ty} "reg"="{cls}" %n, {ty} "reg"="{cls}" %m',
                  R("0000000", "m:5", "n:5", f3, "d:5", OP), f"{name.lower()} {{d}}, {{n}}, {{m}}",
-                 f"  %r = {ir} {ty} %n, %m\n  ret {ty} %r", extra))
+                 f"  %r = {ir} {ty} %n, %m\n  ret {ty} %r", extra or (' "role"="frame.and"' if name == "AND" else "")))
 
 # Adding to a pointer.
 w(define("ptr", "ADDp", 'ptr "reg"="x" %n, i64 "reg"="x" %m', R("0000000", "m:5", "n:5", "000", "d:5", OP),
@@ -343,7 +343,7 @@ for name, ir, f3 in [("ANDI", "and", "111"), ("ORI", "or", "110"), ("XORI", "xor
         cls = "x" if c == "x" else "w"
         w(define(ty, f"{name}{'' if c == 'x' else c}", f'{ty} "reg"="{cls}" %n, {ty} "imm" %imm',
                  I("imm:s12", "n:5", f3, "d:5", OPI), f"{name.lower()} {{d}}, {{n}}, {{imm}}",
-                 f"  %r = {ir} {ty} %n, %imm\n  ret {ty} %r", extra))
+                 f"  %r = {ir} {ty} %n, %imm\n  ret {ty} %r", extra or (' "role"="frame.andi"' if name == "ANDI" else "")))
 
 # Shifts by an immediate: 6 bits (64-bit), 5 bits (32-bit, the w forms).
 for name, ir, top, f3 in [("SLLI", "shl", "000000", "001"), ("SRLI", "lshr", "000000", "101"), ("SRAI", "ashr", "010000", "101")]:

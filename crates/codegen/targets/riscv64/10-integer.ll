@@ -51,7 +51,7 @@ define i32 @SRAW(i32 "reg"="w" %n, i32 "reg"="w" %m) "enc"="0100000 m:5 n:5 101 
   ret i32 %r
 }
 
-define i64 @AND(i64 "reg"="x" %n, i64 "reg"="x" %m) "enc"="0000000 m:5 n:5 111 d:5 0110011" "asm"="and {d}, {n}, {m}" {
+define i64 @AND(i64 "reg"="x" %n, i64 "reg"="x" %m) "enc"="0000000 m:5 n:5 111 d:5 0110011" "asm"="and {d}, {n}, {m}" "role"="frame.and" {
   %r = and i64 %n, %m
   ret i64 %r
 }
@@ -116,7 +116,7 @@ define i32 @ADDIW(i32 "reg"="w" %n, i32 "imm" %imm) "enc"="imm:s12 n:5 000 d:5 0
   ret i32 %r
 }
 
-define i64 @ANDI(i64 "reg"="x" %n, i64 "imm" %imm) "enc"="imm:s12 n:5 111 d:5 0010011" "asm"="andi {d}, {n}, {imm}" {
+define i64 @ANDI(i64 "reg"="x" %n, i64 "imm" %imm) "enc"="imm:s12 n:5 111 d:5 0010011" "asm"="andi {d}, {n}, {imm}" "role"="frame.andi" {
   %r = and i64 %n, %imm
   ret i64 %r
 }

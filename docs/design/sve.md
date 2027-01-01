@@ -52,7 +52,8 @@ the rest and the saves (`frame::scalable_frame`): from sp up, arguments
 for calls and the other slots, then the scalable slots, then the saves and
 the frame record. The frame is made in three steps (the top, by bytes,
 with x29 set and the CFA defined from it; the scalable slots, `addvl sp,
-sp, #-n`; the rest, by bytes) and undone from x29. Scalable slots are
+sp, #-n`; the rest, by bytes, and `sp` rounded down if one of them is
+aligned to more than 16) and undone from x29. Scalable slots are
 addressed in vector lengths from `sp` plus the fixed part (`ldr z0, [x16,
 #k, mul vl]`), incoming arguments from x29. The spills are `82-sve.ll`'s
 roles `load.z` and `store.z`, the steps `addvl`.
