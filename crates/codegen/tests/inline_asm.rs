@@ -101,3 +101,28 @@ fn inline_asm_runs_on_x86() {
         ["-O0", "-O2"].iter().filter_map(|opt| check(&t, "x86", &dir, &tmp, opt, &want).err()).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Inline assembly with no space after its commas is the code it is with
+/// one, on each machine.
+#[test]
+fn inline_asm_may_have_no_space_after_commas() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("targets");
+    for (dir, asm) in [
+        ("riscv64", "add $0, $1, $2\\0A\\09sd $0, 8(sp)"),
+        ("aarch64", "add $0, $1, $2\\0A\\09str $0, [sp, #8]"),
+        ("x86_64", "leaq ($1,$2,4), $0\\0A\\09movq $0, 8(%rsp)"),
+    ] {
+        let t = Target::load_path(root.join(dir).to_str().unwrap()).unwrap();
+        let object = |asm: &str| {
+            let ll = format!(
+                "define i64 @f(i64 %a, i64 %b) {{\n  \
+                 %r = call i64 asm sideeffect \"{asm}\", \"=r,r,r\"(i64 %a, i64 %b)\n  ret i64 %r\n}}\n"
+            );
+            let mut m = epitome_ir::parse_module(&ll).unwrap();
+            compile(&t, &mut m, &Options::default()).and_then(|c| c.object_file(&t))
+        };
+        let want = object(asm).unwrap_or_else(|e| panic!("{dir}: {e}"));
+        let got = object(&asm.replace(", ", ",")).unwrap_or_else(|e| panic!("{dir}, no spaces: {e}"));
+        assert!(got == want, "{dir}: without spaces, other code");
+    }
+}

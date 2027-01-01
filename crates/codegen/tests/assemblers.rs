@@ -195,3 +195,130 @@ const RISCV_FEATURES: &str = "+m,+a,+f,+d,+zicsr,+zifencei,+zba,+zbb,+zbs,+zbc,+
 +zvkg,+zvkned,+zvknha,+zvknhb,+zvksed,+zvksh,+zvfh,+zvfbfmin,+zvfbfwma";
 /// And those of its compressed instructions.
 const RISCV_C_FEATURES: &str = "+m,+a,+f,+d,+zicsr,+zba,+zbb,+zihintntl,+zimop,+experimental-zicfiss,+zcb,+zcmop";
+
+/// `text` with each comma, and the blanks around it, written as `comma`.
+fn commas(text: &str, comma: &str) -> String {
+    let line = |l: &str| l.split(',').map(|p| p.trim_matches(' ')).collect::<Vec<_>>().join(comma) + "\n";
+    text.lines().map(line).collect()
+}
+
+/// Lines a person or inline assembly writes, whose operands go through more
+/// than the templates: other spellings, pseudo-instructions, expressions,
+/// numeric labels; with commas in brackets and braces.
+const RISCV_LINES: &str = "1: add a0, a0, a1
+addi a0, a0, -12
+add a0, a0, 4
+slli a0, a0, (1 << 3)
+li t0, 0x12345678
+ld a0, 8(sp)
+sd a0, (sp)
+lr.w a0, (a1)
+amoadd.w.aqrl a0, a1, (a2)
+fence rw, w
+fence iorw, iorw
+csrrw a0, mstatus, a1
+csrw mstatus, a0
+fcvt.w.s a0, fa0, rtz
+fmadd.d fa0, fa1, fa2, fa3, rne
+vsetvli t0, a0, e32, m1, ta, ma
+vadd.vv v1, v2, v3, v0.t
+beq a0, a1, 1b
+bgt a0, a1, 1b # a, comment
+jalr ra, a0, 4
+";
+const AARCH64_LINES: &str = "1: add x0, x0, x1
+add x0, x0, #1, lsl #12
+add x0, x0, 5
+add x0, x1, w2, uxtw #2
+ldr x0, [x1]
+ldr x0, [x1, 8]!
+ldr x0, [x1, x2, lsl #3]
+stp x29, x30, [sp, #-16]!
+ldp x29, x30, [sp], #16
+st2d { z0.d, z1.d }, p0, [x0]
+CSEL X0, XZR, X9, NE
+tbz w0, #3, 1b // a, comment
+mov v0.s[1], w1
+ccmp x0, x1, #4, eq
+movk x0, #1, lsl #16
+ldapr x0, [x1]
+stlxr w2, x0, [x1] /* a, comment */
+";
+const X86_LINES: &str = "1: addq %rax, %rbx
+mov %rbx, %rsi
+movl $5, %eax
+movq (%rax,%rbx,4), %rcx
+movq 8(%rax,%rbx,4), %rcx
+mov %ecx, (%rax)
+mov %ecx, (%rax,%rbx)
+mov %ecx, 8(%rax,%rbx)
+lea -8(%rbp), %rax
+imulq $3, %rax, %rbx
+lock cmpxchgq %rcx, (%rdx)
+pshufd $1, %xmm0, %xmm1
+vaddps (%rax,%rcx,8), %ymm1, %ymm2
+cmovzq %rax, %rbx
+shldq $3, %rax, %rbx # a, comment
+";
+
+const GFX1151_LINES: &str = "v_add_f32_e32 v0, v1, v2
+v_pk_add_f16 v0, v1, v2 op_sel_hi:[0,1]
+v_pk_mad_i16 v0, v1, v2, v3 op_sel:[1,0,0] op_sel_hi:[1,1,0]
+v_dual_add_f32 v0, v1, v2 :: v_dual_mul_f32 v3, v4, v5
+s_load_b64 s[0:1], s[2:3], 0x8
+";
+
+/// However the commas of `lines` are written, and if `sampled` those of a
+/// sample of each of the description's instructions (too slow for x86's and
+/// gfx1151's), the object is the same; and `lines`, with no space after
+/// any, are what clang makes of them (where there is clang).
+fn commas_are_free(dir: &str, lines: &str, sampled: bool, clang: &[&str]) {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let t = Target::load_path(root.join("targets").join(dir).to_str().unwrap()).unwrap();
+    let asm = Assembler::new(&t);
+    let object = |text: &str| asm.assemble(text, Some(Syntax::Elf)).and_then(|a| a.file(&t));
+    let sample = if sampled { epitome_codegen::check::sample_assembly(&t, Syntax::Elf, 1) } else { String::new() };
+    for text in [lines, sample.as_str()] {
+        let want = object(text).unwrap_or_else(|e| panic!("{dir}, as written: {e}"));
+        for comma in [",", ", ", " ,\t "] {
+            let got = object(&commas(text, comma)).unwrap_or_else(|e| panic!("{dir}, commas {comma:?}: {e}"));
+            assert!(got == want, "{dir}: with commas {comma:?}, another object");
+        }
+    }
+    if clang.is_empty() || !Command::new("clang").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return;
+    }
+    let tmp = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("assemblers");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let (s, o) = (tmp.join(format!("commas.{dir}.s")), tmp.join(format!("commas.{dir}.o")));
+    let tight = commas(lines, ",");
+    std::fs::write(&s, &tight).unwrap();
+    let out = Command::new("clang").args(clang).arg("-c").arg(&s).arg("-o").arg(&o).output().unwrap();
+    assert!(out.status.success(), "clang:\n{}", String::from_utf8_lossy(&out.stderr));
+    let bytes = |d: &[u8]| d.iter().map(|&b| b as u32).collect();
+    let (ours, theirs) = (object(&tight).unwrap(), std::fs::read(&o).unwrap());
+    assert_eq!(code(&ours, &t, bytes), code(&theirs, &t, bytes), "{dir}: clang makes other code");
+}
+
+#[test]
+fn commas_are_free_on_riscv() {
+    commas_are_free("riscv64", RISCV_LINES, true, &["--target=riscv64-linux-gnu", "-march=rv64imafdv", "-mno-relax"]);
+}
+
+#[test]
+fn commas_are_free_on_aarch64() {
+    commas_are_free("aarch64", AARCH64_LINES, true, &["--target=aarch64-linux-gnu", "-march=armv9-a"]);
+}
+
+#[test]
+fn commas_are_free_on_x86() {
+    commas_are_free("x86_64", X86_LINES, false, &["--target=x86_64-linux-gnu"]);
+}
+
+/// Machines whose templates have commas without a space: gfx1151's
+/// `op_sel:[0,1]`, and R600's `T1.X,` with perhaps ` Pred_sel_zero` after.
+#[test]
+fn commas_are_free_on_gpus() {
+    commas_are_free("gfx1151", GFX1151_LINES, false, &[]);
+    commas_are_free("r600", "", true, &[]);
+}

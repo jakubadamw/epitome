@@ -259,7 +259,10 @@ with the same inversion the decoder uses.
 A reading is kept only if the template, filled in with the values read,
 gives back the line exactly, and if the values encode and decode back to
 themselves (so an immediate the encoding cannot hold does not fit). What is
-accepted is exactly what the printer writes. Where two entries both fit
+accepted is exactly what the printer writes, but for the blanks around
+commas, which are free (`add x0,x0,x1`): templates differ in them (x86's
+`(%rax,%rbx,4), %ecx`, gfx1151's `op_sel:[0,1]`), so line and template are
+both compared without them. Where two entries both fit
 (`mov x0, x1` is `orr` from `xzr`, and `add` to the stack pointer), the one
 using fewer stack-pointer register classes wins, which is what the
 architecture's alias rules choose; then the first in the description.

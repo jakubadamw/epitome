@@ -16,9 +16,14 @@
 //! gives back the line exactly, and if the values encode (and decode back
 //! to themselves: an immediate the encoding cannot hold does not fit). So
 //! what is accepted is exactly what the printer writes, and the printer is
-//! what the rest of the code generator is tested with. Where two
-//! instructions both fit (`mov x0, x1` is both `orr` from `xzr` and `add`
-//! to the stack pointer), the one using fewer registers of the
+//! what the rest of the code generator is tested with. Only the blanks
+//! around commas are free (`add x0,x0,x1`): templates differ in them, by
+//! machine and within one (x86's `(%rax,%rbx,4), %ecx`), so the template,
+//! the line and the filled-in template are all compared without them
+//! (`tighten`).
+//!
+//! Where two instructions both fit (`mov x0, x1` is both `orr` from `xzr`
+//! and `add` to the stack pointer), the one using fewer registers of the
 //! stack-pointer classes is chosen, which is the instruction an
 //! assembler's alias rules choose; then the first in the description.
 //!
@@ -53,6 +58,7 @@
 //! does not fit (a branch too far) is read as the longer form the
 //! description gives (`!target.asm-relax`).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::abi::Syntax;
@@ -130,6 +136,12 @@ fn split_template(tpl: &str) -> Vec<Part> {
             (_, p) => merged.push(p),
         }
     }
+    // (As lines are read: without blanks around commas.)
+    for p in &mut merged {
+        if let Part::Lit(l) = p {
+            *l = tighten(l);
+        }
+    }
     merged
 }
 
@@ -146,6 +158,10 @@ pub struct Assembler<'t> {
     by_prefix: Vec<(String, Template)>,
     /// Entries of bundles' slots, by mnemonic: read only inside a bundle.
     in_bundles: HashMap<String, Vec<Template>>,
+    /// The description's other spellings and longer forms
+    /// (`!target.asm-aliases`, `!target.asm-relax`), for tightened lines.
+    aliases: Vec<(String, String)>,
+    relax: Vec<(String, String)>,
     /// How many lines that cannot be assembled to report.
     pub max_errors: usize,
 }
@@ -214,14 +230,16 @@ impl<'t> Assembler<'t> {
                 None => by_mnemonic.entry(m.to_string()).or_default().push(tpl),
             }
         }
-        Assembler { t, by_mnemonic, by_prefix, in_bundles, max_errors: 20 }
+        let tight = |rules: &[(String, String)]| rules.iter().map(|(a, b)| (tighten(a), tighten(b))).collect();
+        let (aliases, relax) = (tight(&t.machine.asm_aliases), tight(&t.machine.asm_relax));
+        Assembler { t, by_mnemonic, by_prefix, in_bundles, aliases, relax, max_errors: 20 }
     }
 
-    /// The holes' texts, if `line` has the template's literal text: a hole
-    /// takes the text to the nearest occurrence of the literal text after
-    /// it, outside brackets; or, before a bracket, the nearest from which
+    /// The holes' texts, if `line` (tightened) has the template's literal
+    /// text: a hole takes the text to the nearest occurrence of the literal
+    /// text after it, outside brackets; or, before a bracket, the nearest from which
     /// the rest of the template matches (`%pcrel_lo(.L1)` before `(t5)`).
-    fn holes<'l>(&self, tpl: &Template, line: &'l str) -> Option<Vec<(String, &'l str)>> {
+    fn holes<'l>(&'l self, tpl: &Template, line: &'l str) -> Option<Vec<(String, &'l str)>> {
         let mut out = Vec::new();
         self.holes_from(tpl, 0, line, 0, &mut out).then_some(out)
     }
@@ -229,11 +247,12 @@ impl<'t> Assembler<'t> {
     /// Whether `line` from `pos` matches the template from part `k`, the
     /// holes' texts pushed to `out`. A hole of an enum operand is one of its
     /// names (perhaps empty), each tried in turn until the rest matches, so
-    /// enum holes may be side by side (`{neg}{src}`); any other hole is not
+    /// enum holes may be side by side (`{neg}{src}`), and its text is the
+    /// name as the description gives it; any other hole is not
     /// empty, is balanced in brackets, and runs to an occurrence of the next
     /// literal text, the first unless that text has a bracket.
     fn holes_from<'l>(
-        &self,
+        &'l self,
         tpl: &Template,
         k: usize,
         line: &'l str,
@@ -247,10 +266,16 @@ impl<'t> Assembler<'t> {
             }
             Part::Hole(inner) => {
                 if let Some(e) = self.enum_of(tpl.instr, inner) {
+                    // A name's blanks around commas are not in the line,
+                    // nor those it starts with where it follows a comma
+                    // (R600's `,{ps}`, ps ` Pred_sel_zero` or nothing).
+                    let after_comma = line[..pos].ends_with(',');
                     for (name, _) in &e.names {
-                        if line[pos..].starts_with(name.as_str()) {
-                            out.push((inner.clone(), &line[pos..pos + name.len()]));
-                            if self.holes_from(tpl, k + 1, line, pos + name.len(), out) {
+                        let tight = if name.contains(',') { Cow::Owned(tighten(name)) } else { Cow::Borrowed(&**name) };
+                        let tight = if after_comma { tight.trim_start_matches(BLANKS) } else { &tight };
+                        if line[pos..].starts_with(tight) {
+                            out.push((inner.clone(), name));
+                            if self.holes_from(tpl, k + 1, line, pos + tight.len(), out) {
                                 return true;
                             }
                             out.pop();
@@ -467,9 +492,9 @@ impl<'t> Assembler<'t> {
         out
     }
 
-    /// The instruction `line` is, encoded at `pc`, with `label` giving the
-    /// address of a label in the same section; and the symbol it refers
-    /// to, if it does. (An x86 line written without the size suffix AT&T's
+    /// The instruction `line` (tightened) is, encoded at `pc`, with `label`
+    /// giving the address of a label in the same section; and the symbol it
+    /// refers to, if it does. (An x86 line written without the size suffix AT&T's
     /// mnemonics have, `mov %rbx, %rsi`, is read with the one its last
     /// integer register gives, `movq`; `call` with `q`.)
     fn encode(
@@ -550,7 +575,7 @@ impl<'t> Assembler<'t> {
                 }
             });
             // (In any case: inline assembly may write `NE`, or `X0`.)
-            if !printed.eq_ignore_ascii_case(line) {
+            if !tighten(&printed).eq_ignore_ascii_case(line) {
                 continue;
             }
             // The values must encode, and decode back as themselves.
@@ -580,6 +605,12 @@ impl<'t> Assembler<'t> {
         })
     }
 
+    /// `line` (tightened) as the description's aliases write it the way its
+    /// templates do.
+    fn canonical(&self, line: &str) -> String {
+        self.aliases.iter().fold(line.to_string(), |l, (a, b)| rewrite(&l, a, b))
+    }
+
     /// An instruction that does not fit (a branch too far), as the
     /// longer form the description gives: its statements, each where the
     /// one before ends, one after the other (with no symbols).
@@ -590,9 +621,9 @@ impl<'t> Assembler<'t> {
         syntax: Syntax,
         label: &dyn Fn(&str) -> Option<u64>,
     ) -> Option<(usize, Vec<u8>, Option<Sym>)> {
-        let canonical = self.t.machine.asm_aliases.iter().fold(line.to_string(), |l, (a, b)| rewrite(&l, a, b));
+        let canonical = self.canonical(line);
         for text in [line, canonical.as_str()] {
-            for (from, to) in &self.t.machine.asm_relax {
+            for (from, to) in &self.relax {
                 let long = rewrite(text, from, to);
                 if long == text {
                     continue;
@@ -628,7 +659,7 @@ impl<'t> Assembler<'t> {
     /// Puts the instruction `text`, written in `lane`, in a free slot of
     /// the bundle `b`, setting the header fields its operands set.
     fn encode_item(&self, b: &mut crate::bundle::Builder, lane: u8, text: &str) -> Result<(), String> {
-        let line = normalise_item(text);
+        let line = tighten(&normalise(text.trim()));
         let m = mnemonic(&line).to_ascii_lowercase();
         let cands = self.in_bundles.get(&m).ok_or("no instruction of a bundle has this mnemonic")?;
         let mut why = "no instruction of a bundle is written this way, or its values do not fit".to_string();
@@ -1220,28 +1251,28 @@ impl<'t> Assembler<'t> {
                     let find = |name: &str| {
                         labels.get(name).filter(|l| l.0 == section && !globals.contains(name)).map(|l| l.1)
                     };
+                    let tight = tighten(&text);
                     // As written, or as the description's aliases write it
                     // the way its templates do.
-                    let read = self.encode(&text, offset, syntax, &find);
+                    let read = self.encode(&tight, offset, syntax, &find);
                     // As written, before its operands were folded.
                     let read = read.or_else(|e| match asis.get(&stmt) {
-                        Some(w) => self.encode(&normalise(w), offset, syntax, &find).map_err(|_| e),
+                        Some(w) => self.encode(&tighten(&normalise(w)), offset, syntax, &find).map_err(|_| e),
                         None => Err(e),
                     });
                     let read = read.or_else(|e| {
-                        let canonical =
-                            self.t.machine.asm_aliases.iter().fold(text.clone(), |l, (a, b)| rewrite(&l, a, b));
-                        if canonical == text { Err(e) } else { self.encode(&canonical, offset, syntax, &find) }
+                        let canonical = self.canonical(&tight);
+                        if canonical == tight { Err(e) } else { self.encode(&canonical, offset, syntax, &find) }
                     });
                     // Written in capitals (`CSEL X0, XZR, X9, NE`): its
                     // mnemonic, registers and conditions in lower case.
                     let read = read.or_else(|e| {
-                        let lower = self.lower_names(&text);
-                        if lower == text { Err(e) } else { self.encode(&lower, offset, syntax, &find) }
+                        let lower = self.lower_names(&tight);
+                        if lower == tight { Err(e) } else { self.encode(&lower, offset, syntax, &find) }
                     });
                     // A branch too far: as the description's longer form
                     // (`!target.asm-relax`).
-                    let read = read.or_else(|e| self.relaxed(&text, offset, syntax, &find).ok_or(e));
+                    let read = read.or_else(|e| self.relaxed(&tight, offset, syntax, &find).ok_or(e));
                     let (i, bytes, sym) = match read {
                         Ok(x) => x,
                         // (The statement, not its line: a line may hold
@@ -1786,16 +1817,34 @@ fn normalise(line: &str) -> String {
     }
 }
 
-/// An instruction of a bundle as its template writes it: the mnemonic,
-/// one space, then the operands, each after a comma and a space.
-fn normalise_item(line: &str) -> String {
-    match line.trim().split_once(char::is_whitespace) {
-        Some((m, rest)) => {
-            let ops: Vec<&str> = rest.split(',').map(str::trim).collect();
-            format!("{m} {}", ops.join(", "))
+/// What may be around a comma.
+const BLANKS: [char; 2] = [' ', '\t'];
+
+/// `line` without the blanks around its commas, but in strings: how lines,
+/// templates and aliases are compared, as each may be written with or
+/// without them (`add a0,a0,a1`, `add a0, a0, a1`).
+fn tighten(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let (mut in_str, mut escaped, mut after_comma) = (false, false, false);
+    for c in line.chars() {
+        if in_str {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_str = false,
+                _ => {}
+            }
+        } else if after_comma && BLANKS.contains(&c) {
+            continue;
+        } else if c == ',' {
+            out.truncate(out.trim_end_matches(BLANKS).len());
+        } else if c == '"' {
+            in_str = true;
         }
-        None => line.trim().to_string(),
+        after_comma = c == ',' && !in_str;
+        out.push(c);
     }
+    out
 }
 
 /// A directive's arguments, split at commas outside strings.
@@ -1965,4 +2014,22 @@ fn gpr_suffix(operands: &str) -> Option<char> {
         ["al", "bl", "cl", "dl", "ah", "bh", "ch", "dh", "sil", "dil", "spl", "bpl"].contains(&r).then_some('b')
     };
     names.filter_map(size).last()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tighten;
+
+    #[test]
+    fn blanks_go_from_around_commas_outside_strings() {
+        for (line, want) in [
+            ("add a0, a0 ,\ta1", "add a0,a0,a1"),
+            ("movl 8(%rax , %rbx, 4), %ecx", "movl 8(%rax,%rbx,4),%ecx"),
+            ("st2d { z0.d, z1.d }, p0, [x0]", "st2d { z0.d,z1.d },p0,[x0]"),
+            ("x \"a , b\\\" , c\" , \"d, e\"", "x \"a , b\\\" , c\",\"d, e\""),
+            ("nop", "nop"),
+        ] {
+            assert_eq!(tighten(line), want);
+        }
+    }
 }
