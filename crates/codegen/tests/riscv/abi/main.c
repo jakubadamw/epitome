@@ -40,5 +40,7 @@ int main(void) {
     printf("forward_floats %.17g\n", forward_floats(1, 2, 3, 4, 5, 6, 7, 8, 9.5f));
     printf("indirect %.17g\n", indirect(doubles9, 6.5));
     printf("variadic %.17g\n", call_variadic(7.25, 10));
+    printf("split_pair %.17g\n", call_split_pair(8.75, 30));
+    printf("split_longs %ld\n", call_split_longs(50));
     return 0;
 }

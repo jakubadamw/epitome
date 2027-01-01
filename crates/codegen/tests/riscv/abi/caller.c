@@ -52,3 +52,14 @@ double call_variadic(double x, int n) {
            variadic9(x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7, x + 8, n, x + 9, x + 10, x + 11, x + 12, x + 13,
                      x + 14, x + 15, x + 16, x + 17, x + 18);
 }
+
+double call_split_pair(double x, long n) {
+    struct pair p = {x + 10, x + 11};
+    return split_pair(x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7, n, n + 1, n + 2, n + 3, n + 4, x + 8, x + 9, p,
+                      x + 12);
+}
+
+long call_split_longs(long n) {
+    struct longs p = {n + 7, n + 8};
+    return split_longs(n, n + 1, n + 2, n + 3, n + 4, n + 5, n + 6, p, n + 9);
+}

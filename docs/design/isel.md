@@ -639,6 +639,9 @@ More of what conventions differ in is data too:
   `fp-args` registers go where integer ones would: in the integer argument
   registers left, then on the stack (RISC-V's LP64D). Without it they go
   on the stack at once (AAPCS64, System V).
+- **`split-args`:** `yes` if an argument of several registers that finds
+  too few left takes those, and the stack for the rest (RISC-V's).
+  Without it, it goes on the stack whole.
 - **`va-list`:** `aapcs64` if a variadic function's `va_list` is AAPCS64's
   record of register save areas. The prologue then saves the argument
   registers the named arguments left, `x` and `q` ones in an area each, and

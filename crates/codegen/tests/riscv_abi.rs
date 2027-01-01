@@ -2,7 +2,8 @@
 //!
 //! `riscv/abi/callee.c` has functions of more floating-point arguments than
 //! fa0-fa7 hold, which the psABI then passes as integers are (in a0-a7,
-//! then on the stack); `caller.c` calls them, and `main.c` (always clang's)
+//! then on the stack), and of two-register structs split between a7 and the
+//! stack; `caller.c` calls them, and `main.c` (always clang's)
 //! calls `caller.c` and prints the results. Each of `callee.c` and
 //! `caller.c` is built both by us, from clang's IR for
 //! `riscv64-linux-gnu`, and by clang; every pairing is linked, run under
@@ -52,7 +53,7 @@ fn tools(tmp: &Path) -> Result<(), String> {
 }
 
 #[test]
-fn floating_point_arguments_past_fa7_agree_with_clang() {
+fn arguments_past_the_registers_agree_with_clang() {
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("riscv-abi");
     std::fs::create_dir_all(&tmp).unwrap();
     if let Err(e) = tools(&tmp) {

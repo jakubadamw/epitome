@@ -6,6 +6,13 @@ double note(double x);
 double variadic1(int n, ...);
 double variadic9(double a, double b, double c, double d, double e, double f, double g, double h, double i, int n, ...);
 
+struct pair {
+    double a, b;
+};
+struct longs {
+    long a, b;
+};
+
 // callee.c
 double doubles9(double, double, double, double, double, double, double, double, double);
 float floats9(float, float, float, float, float, float, float, float, float);
@@ -19,6 +26,9 @@ double ints_first(long, long, long, long, long, long, long, long, double, double
                   double, double, double, float, long);
 double live_across(double, double, double, double, double, double, double, double, double, float, double, float, double,
                    float, double, float, double, float);
+double split_pair(double, double, double, double, double, double, double, double, long, long, long, long, long, double,
+                  float, struct pair, double);
+long split_longs(long, long, long, long, long, long, long, struct longs, long);
 
 // caller.c
 double call_doubles9(double);
@@ -32,3 +42,5 @@ double forward(double, double, double, double, double, double, double, double, d
 float forward_floats(float, float, float, float, float, float, float, float, float);
 double indirect(double (*)(double, double, double, double, double, double, double, double, double), double);
 double call_variadic(double, int);
+double call_split_pair(double, long);
+long call_split_longs(long);

@@ -62,6 +62,10 @@ pub struct Abi {
     /// in registers as any other (`"wide-pairs"="stack16"`: System V's
     /// `__int128`).
     pub wide_stack16: bool,
+    /// An argument of several parts that finds too few integer registers
+    /// left takes those there are, and the stack for the rest
+    /// (`"split-args"="yes"`: RISC-V). Otherwise it goes on the stack whole.
+    pub split_args: bool,
     /// The `va_list` a variadic function makes: a pointer to the next
     /// argument (false), or AAPCS64's record of register save areas and
     /// the stack (`va-list` = `aapcs64`).
@@ -222,8 +226,9 @@ impl Abi {
 
     /// Like `assign`, for arguments that may have several parts: a small
     /// struct passed as `[2 x i64]` takes consecutive registers if enough
-    /// are left, and otherwise goes on the stack whole, with no registers
-    /// used for arguments after it.
+    /// are left, and otherwise goes on the stack whole (or, under
+    /// `split_args`, what the registers left do not hold of it), with no
+    /// registers used for arguments after it.
     pub fn assign_parts(&self, args: &[Vec<Part>], named: usize) -> (Vec<Vec<ArgLoc>>, i64) {
         let mut locs = Vec::new();
         let mut next_reg = 0;
@@ -278,11 +283,17 @@ impl Abi {
                 *next += n;
                 continue;
             }
+            let mut here = Vec::new();
             if n > 1 {
+                if self.split_args && !fp && !pred {
+                    here.extend(regs[*next..].iter().map(|&r| ArgLoc::Reg(r)));
+                }
                 *next = regs.len();
             }
-            let mut here = Vec::new();
-            if even || (self.wide_stack16 && parts.first().is_some_and(|p| p.wide)) {
+            let in_regs = here.len();
+            // (The rest of a split one is in the next slot, whatever the
+            // alignment of the whole.)
+            if in_regs == 0 && (even || (self.wide_stack16 && parts.first().is_some_and(|p| p.wide))) {
                 stack = (stack + 15) / 16 * 16;
             }
             // A homogeneous aggregate: its members side by side, aligned as
@@ -303,7 +314,7 @@ impl Abi {
                 locs.push(here);
                 continue;
             }
-            for &Part { size, .. } in parts {
+            for &Part { size, .. } in &parts[in_regs..] {
                 // (A 16-byte vector: aligned to 16 either way.)
                 let (align, room) = match (self.stack_args, n) {
                     (StackArgs::Natural, 1) => (size.max(1) as i64, size.max(1) as i64),
@@ -516,6 +527,7 @@ pub fn read(m: &Module, prefix: &str, machine: &crate::machine::Machine) -> Resu
             base: props.get("base").map(|v| regs(v)).transpose()?.and_then(|v| v.first().copied()),
             wide_pairs_even: props.get("wide-pairs").is_some_and(|v| v.first().is_some_and(|x| x == "even")),
             wide_stack16: props.get("wide-pairs").is_some_and(|v| v.first().is_some_and(|x| x == "stack16")),
+            split_args: props.get("split-args").is_some_and(|v| v.first().is_some_and(|x| x == "yes")),
             va_list_aapcs64: props.get("va-list").is_some_and(|v| v.first().is_some_and(|x| x == "aapcs64")),
             va_list_sysv: props.get("va-list").is_some_and(|v| v.first().is_some_and(|x| x == "sysv")),
             hfa: props.get("hfa").is_some_and(|v| v.first().is_some_and(|x| x == "yes")),
@@ -614,9 +626,7 @@ mod tests {
     fn floating_point_arguments_past_the_registers() {
         let riscv = Target::load_path(concat!(env!("CARGO_MANIFEST_DIR"), "/targets/riscv64")).unwrap();
         let lp64d = riscv.abi("lp64d").unwrap();
-        let part = |size, fp| {
-            vec![Part { size, fp, sret: false, wide: false, hfa: false, byval: false, pred: false }]
-        };
+        let part = |size, fp| vec![Part { size, fp, sret: false, wide: false, hfa: false, byval: false, pred: false }];
         let (double, float, long) = (part(8, true), part(4, true), part(8, false));
         let places = |abi: &Abi, args: &[Vec<Part>], named: usize| -> Vec<ArgLoc> {
             abi.assign_parts(args, named).0.into_iter().flatten().collect()
@@ -634,6 +644,14 @@ mod tests {
         assert_eq!(places(lp64d, &args, args.len()), want);
         // Variable ones are in integer registers, with fa1-fa7 left.
         assert_eq!(places(lp64d, &vec![double.clone(); 3], 1), [fa(0), a(0), a(1)]);
+        // Two registers' worth with one left: that one, and the stack.
+        // (AAPCS64: the stack whole.)
+        let mut args = vec![long.clone(); 7];
+        args.push([part(8, false), part(8, false)].concat());
+        args.push(long.clone());
+        assert_eq!(places(lp64d, &args, args.len())[7..], [a(7), ArgLoc::Stack(0), ArgLoc::Stack(8)]);
+        let aarch64 = Target::aarch64();
+        assert_eq!(places(aarch64.abi("aapcs64").unwrap(), &args, args.len())[7..], [0, 8, 16].map(ArgLoc::Stack));
         // AAPCS64 and System V: the stack at once.
         for (t, name) in [(Target::aarch64(), "aapcs64"), (Target::x86_64(), "sysv")] {
             let locs = places(t.abi(name).unwrap(), &vec![double.clone(); 10], 10);

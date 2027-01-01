@@ -43,3 +43,14 @@ double live_across(double a, double b, double c, double d, double e, double f, d
     x += note(x);
     return x + MIX8(p, o, n, m, l, k, j, i) + MIX8(h, g, f, e, d, c, b, a) * 5 + r * 7 - q * 11;
 }
+
+// A struct of two registers' size with only a7 left: half of it there, and
+// half on the stack.
+double split_pair(double a, double b, double c, double d, double e, double f, double g, double h, long i, long j, long k,
+                  long l, long m, double n, float o, struct pair p, double q) {
+    return MIX8(a, b, c, d, e, f, g, h) + MIX8(i, j, k, l, m, n, o, p.a) * 5 + p.b * 7 - q * 11;
+}
+
+long split_longs(long a, long b, long c, long d, long e, long f, long g, struct longs h, long i) {
+    return MIX8(a, b, c, d, e, f, g, h.a) + h.b * 5 - i * 7;
+}

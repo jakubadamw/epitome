@@ -29,6 +29,9 @@
 ;                 whose stack pointer moves (dynamic allocas)
 ;   wide-pairs    "even": an integer wider than a register (i128) starts in
 ;                 an even register, and at a 16-aligned stack slot
+;   split-args    "yes": an argument of several registers that finds too few
+;                 left takes those, and the stack for the rest; without it,
+;                 it goes on the stack whole
 ;   va-list       "aapcs64": a variadic function's va_list is AAPCS64's
 ;                 record of the saved argument registers and the stack
 ;                 (__stack, __gr_top, __vr_top, __gr_offs, __vr_offs);

@@ -631,6 +631,11 @@ general, or is driven by a parameter:
 
 All 30 runs pass. The test was also what found the bugs listed above.
 
+`crates/codegen/tests/riscv_abi.rs` does need a clang with a RISC-V target,
+a RISC-V C library and `qemu-riscv64`. It links callers and callees built
+by us with ones built by clang, each way round, whose arguments overflow
+the argument registers, and is skipped without those tools.
+
 Not yet:
 
 - compressed instructions (C) and vectors (V) in the code generator (the
