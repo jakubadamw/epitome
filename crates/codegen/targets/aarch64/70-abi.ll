@@ -29,6 +29,9 @@
 ;                 whose stack pointer moves (dynamic allocas)
 ;   wide-pairs    "even": an integer wider than a register (i128) starts in
 ;                 an even register, and at a 16-aligned stack slot
+;   split-args    "yes": an argument of several registers that finds too few
+;                 left takes those, and the stack for the rest; without it,
+;                 it goes on the stack whole
 ;   va-list       "aapcs64": a variadic function's va_list is AAPCS64's
 ;                 record of the saved argument registers and the stack
 ;                 (__stack, __gr_top, __vr_top, __gr_offs, __vr_offs);
@@ -46,6 +49,9 @@
 ;                 the same, for floating-point values in d0-d31 (only
 ;                 the low 64 bits of d8-d15 are preserved; SVE's z0-z31,
 ;                 these registers, are passed and returned as they are)
+;   fp-overflow   where floating-point arguments past fp-args go: "integer"
+;                 (in the integer argument registers left, then on the
+;                 stack) or, as without it, "stack" (at once)
 ;   pred-args, pred-result, pred-clobbers, pred-scratch
 ;                 the same, for SVE's predicates (p0-p3 for arguments, p0
 ;                 for a result; none preserved but under the SVE

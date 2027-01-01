@@ -1770,6 +1770,16 @@ fn lower_copies(t: &Target, f: &mut MFunc) -> Result<(), String> {
             let (fd, fs) = (m.file_of(*d), m.file_of(*s));
             let class = inst.class.or_else(|| m.save_class(fd)).ok_or("a copy of no class")?;
             let bits = m.def(class).bits;
+            // A floating-point value that stays in integer registers (a
+            // double that came in a0 and goes on in a1, where
+            // `redundant_copies` made one copy of the two): copied as an
+            // integer of its size is.
+            let class = if fd == fs && m.def(class).file != fd {
+                m.scalar_in(fd, bits)
+                    .ok_or_else(|| format!("{}: no {bits}-bit class of {} registers", f.name, m.files[fd].name))?
+            } else {
+                class
+            };
             // (Its own class's, first: a scalable vector's is not the
             // copy of the fixed vector of its least size, which clears
             // the lanes above.)
