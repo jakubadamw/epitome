@@ -129,7 +129,8 @@ fn riscv_object(t: &Target, src: &Path, tmp: &Path, compressed: bool) -> Result<
     let ours = compiled.object_file(t)?;
     // LLVM's, of our assembly: as a crate's global assembly, compressed
     // only if ours is, not relaxed.
-    std::fs::write(tmp.join(format!("{stem}.s")), format!(".option {option}\n.option norelax\n{}", compiled.asm)).unwrap();
+    std::fs::write(tmp.join(format!("{stem}.s")), format!(".option {option}\n.option norelax\n{}", compiled.asm))
+        .unwrap();
     std::fs::write(
         tmp.join(format!("{stem}.rs")),
         format!("#![no_std]\ncore::arch::global_asm!(include_str!(\"{stem}.s\"), options(raw));\n"),
