@@ -76,8 +76,9 @@ out("00-base.ll", HEADER.format(what="the files, and the machine as a whole") + 
 ;   60-recipes.ll   recipes: IR with no single instruction
 ;   70-abi.ll       the LP64D calling convention
 ;
-; Compressed (C) and vector (V) instructions are for assembly and disassembly
-; only (80-asm.ll); the code generator does not use them. Not yet: PIC.
+; Compressed (C) instructions are entries for assembly and disassembly
+; (80-asm.ll), which the code generator's are replaced by where they fit
+; (!target.short-forms). Vector (V) ones are for assembly only.
 
 ; ===========================================================================
 ; Registers, by their ABI names, in two files: the integer registers
@@ -117,7 +118,7 @@ out("00-base.ll", HEADER.format(what="the files, and the machine as a whole") + 
 ; those that may be defined elsewhere through the GOT, so that code may go in
 ; a shared library. Branches compare whole registers.
 
-!target.params = !{!1100, !1101, !1102, !1103, !1104, !1105, !1106, !1107, !1108, !1109, !1110, !1111, !1112}
+!target.params = !{!1100, !1101, !1102, !1103, !1104, !1105, !1106, !1107, !1108, !1109, !1110, !1111, !1112, !1114}
 !1100 = !{!"sp", !"sp"}
 !1101 = !{!"zero", !"zero"}
 !1102 = !{!"vector-bits", !"0"}
@@ -126,6 +127,8 @@ out("00-base.ll", HEADER.format(what="the files, and the machine as a whole") + 
 !1105 = !{!"elf-machine", !"243"}
 ; EF_RISCV_FLOAT_ABI_DOUBLE: the LP64D convention.
 !1106 = !{!"elf-flags", !"4"}
+; EF_RISCV_RVC, if any instruction is compressed.
+!1114 = !{!"elf-flags-short", !"1"}
 !1107 = !{!"cpu", !"generic-rv64"}
 !1108 = !{!"boolean-branches", !"compare"}
 !1109 = !{!"elf-format", !"elf64-littleriscv"}
@@ -262,6 +265,73 @@ out("00-base.ll", HEADER.format(what="the files, and the machine as a whole") + 
 !1503 = !{!"bge {a}, {b}, {l}", !"blt {a}, {b}, .+8; j {l}"}
 !1504 = !{!"bltu {a}, {b}, {l}", !"bgeu {a}, {b}, .+8; j {l}"}
 !1505 = !{!"bgeu {a}, {b}, {l}", !"bltu {a}, {b}, .+8; j {l}"}
+
+; Compressed instructions: two bytes for four, each the same as the one it is
+; paired with, where the function has the feature (compress.rs). The first
+; that fits is taken, in the order LLVM's assembler takes them.
+!target.short-forms = !{!1600, !1601, !1602, !1603, !1604, !1605, !1606, !1607, !1608, !1609, !1610, !1611, !1612, !1613, !1614, !1615, !1616, !1617, !1618, !1619, !1620, !1621, !1622, !1623, !1624, !1625, !1626, !1627, !1628, !1629, !1630, !1631, !1632, !1633, !1634, !1635, !1636, !1637, !1638, !1639, !1640, !1641, !1642, !1643, !1644, !1645, !1646, !1647, !1648, !1649, !1650, !1651, !1652, !1653, !1654, !1655, !1656, !1657, !1658, !1659, !1660, !1661}
+!1600 = !{!"c", !"addi {d}, {n}, 0", !"c.mv {d}, {n}"}
+!1601 = !{!"c", !"mv {d}, zero", !"c.li {d}, 0"}
+!1602 = !{!"c", !"mv {d}, {n}", !"c.mv {d}, {n}"}
+!1603 = !{!"c", !"addi {d}, zero, {i}", !"c.li {d}, {i}"}
+!1604 = !{!"c", !"addiw {d}, zero, {i}", !"c.li {d}, {i}"}
+!1605 = !{!"c", !"li {d}, {i}", !"c.li {d}, {i}"}
+!1606 = !{!"c", !"lui {d}, {i}", !"c.lui {d}, {i}"}
+!1607 = !{!"c", !"addi {d}, {d}, {i}", !"c.addi {d}, {i}"}
+!1608 = !{!"c", !"addi sp, sp, {i}", !"c.addi16sp sp, {i}"}
+!1609 = !{!"c", !"addi {d}, sp, {i}", !"c.addi4spn {d}, sp, {i}"}
+!1610 = !{!"c", !"addiw {d}, {d}, {i}", !"c.addiw {d}, {i}"}
+!1611 = !{!"c", !"sext.w {d}, {d}", !"c.addiw {d}, 0"}
+!1612 = !{!"c", !"add {d}, zero, {m}", !"c.mv {d}, {m}"}
+!1613 = !{!"c", !"add {d}, {n}, zero", !"c.mv {d}, {n}"}
+!1614 = !{!"c", !"add {d}, {d}, {m}", !"c.add {d}, {m}"}
+!1615 = !{!"c", !"add {d}, {n}, {d}", !"c.add {d}, {n}"}
+!1616 = !{!"c", !"and {d}, {d}, {m}", !"c.and {d}, {m}"}
+!1617 = !{!"c", !"and {d}, {n}, {d}", !"c.and {d}, {n}"}
+!1618 = !{!"c", !"or {d}, {d}, {m}", !"c.or {d}, {m}"}
+!1619 = !{!"c", !"or {d}, {n}, {d}", !"c.or {d}, {n}"}
+!1620 = !{!"c", !"xor {d}, {d}, {m}", !"c.xor {d}, {m}"}
+!1621 = !{!"c", !"xor {d}, {n}, {d}", !"c.xor {d}, {n}"}
+!1622 = !{!"c", !"addw {d}, {d}, {m}", !"c.addw {d}, {m}"}
+!1623 = !{!"c", !"addw {d}, {n}, {d}", !"c.addw {d}, {n}"}
+!1624 = !{!"c", !"sub {d}, {d}, {m}", !"c.sub {d}, {m}"}
+!1625 = !{!"c", !"subw {d}, {d}, {m}", !"c.subw {d}, {m}"}
+!1626 = !{!"c", !"andi {d}, {d}, {i}", !"c.andi {d}, {i}"}
+!1627 = !{!"c", !"slli {d}, {d}, {i}", !"c.slli {d}, {i}"}
+!1628 = !{!"c", !"srli {d}, {d}, {i}", !"c.srli {d}, {i}"}
+!1629 = !{!"c", !"srai {d}, {d}, {i}", !"c.srai {d}, {i}"}
+!1630 = !{!"c", !"lw {d}, {i}(sp)", !"c.lwsp {d}, {i}(sp)"}
+!1631 = !{!"c", !"lw {d}, {i}({n})", !"c.lw {d}, {i}({n})"}
+!1632 = !{!"c", !"ld {d}, {i}(sp)", !"c.ldsp {d}, {i}(sp)"}
+!1633 = !{!"c", !"ld {d}, {i}({n})", !"c.ld {d}, {i}({n})"}
+!1634 = !{!"c", !"fld {d}, {i}(sp)", !"c.fldsp {d}, {i}(sp)"}
+!1635 = !{!"c", !"fld {d}, {i}({n})", !"c.fld {d}, {i}({n})"}
+!1636 = !{!"c", !"sw {t}, {i}(sp)", !"c.swsp {t}, {i}(sp)"}
+!1637 = !{!"c", !"sw {t}, {i}({n})", !"c.sw {t}, {i}({n})"}
+!1638 = !{!"c", !"sd {t}, {i}(sp)", !"c.sdsp {t}, {i}(sp)"}
+!1639 = !{!"c", !"sd {t}, {i}({n})", !"c.sd {t}, {i}({n})"}
+!1640 = !{!"c", !"fsd {t}, {i}(sp)", !"c.fsdsp {t}, {i}(sp)"}
+!1641 = !{!"c", !"fsd {t}, {i}({n})", !"c.fsd {t}, {i}({n})"}
+!1642 = !{!"c", !"jalr ra, 0({n})", !"c.jalr {n}"}
+!1643 = !{!"c", !"ret", !"c.jr ra"}
+!1644 = !{!"c", !"ebreak", !"c.ebreak"}
+!1645 = !{!"c", !"j {l}", !"c.j {l}"}
+!1646 = !{!"c", !"beq {n}, zero, {l}", !"c.beqz {n}, {l}"}
+!1647 = !{!"c", !"beq zero, {n}, {l}", !"c.beqz {n}, {l}"}
+!1648 = !{!"c", !"bne {n}, zero, {l}", !"c.bnez {n}, {l}"}
+!1649 = !{!"c", !"bne zero, {n}, {l}", !"c.bnez {n}, {l}"}
+!1650 = !{!"zcb", !"lbu {d}, {i}({n})", !"c.lbu {d}, {i}({n})"}
+!1651 = !{!"zcb", !"lhu {d}, {i}({n})", !"c.lhu {d}, {i}({n})"}
+!1652 = !{!"zcb", !"lh {d}, {i}({n})", !"c.lh {d}, {i}({n})"}
+!1653 = !{!"zcb", !"sb {t}, {i}({n})", !"c.sb {t}, {i}({n})"}
+!1654 = !{!"zcb", !"sh {t}, {i}({n})", !"c.sh {t}, {i}({n})"}
+!1655 = !{!"zcb", !"andi {d}, {d}, 255", !"c.zext.b {d}"}
+!1656 = !{!"zcb", !"xori {d}, {d}, -1", !"c.not {d}"}
+!1657 = !{!"zcb", !"sext.b {d}, {d}", !"c.sext.b {d}"}
+!1658 = !{!"zcb", !"sext.h {d}, {d}", !"c.sext.h {d}"}
+!1659 = !{!"zcb", !"zext.h {d}, {d}", !"c.zext.h {d}"}
+!1660 = !{!"zcb", !"mul {d}, {d}, {m}", !"c.mul {d}, {m}"}
+!1661 = !{!"zcb", !"mul {d}, {n}, {d}", !"c.mul {d}, {n}"}
 
 ; ===========================================================================
 ; CPUs, by LLVM's names for them and their features.
@@ -802,7 +872,7 @@ out("70-abi.ll", HEADER.format(what="the LP64D calling convention") + """
 !abi.lp64d = !{!100, !101, !102, !103, !104, !105, !106, !107, !108, !109, !110, !111, !112, !113, !114, !115, !116, !117, !118, !119, !120}
 !100 = !{!"args", !"a0-a7"}
 !101 = !{!"result", !"a0"}
-!102 = !{!"clobbers", !"ra", !"t0-t2", !"a0-a7", !"t3-t6"}
+!102 = !{!"clobbers", !"a0-a7", !"t0-t2", !"t3-t6", !"ra"}
 !103 = !{!"saved", !"s1", !"s2-s11"}
 !104 = !{!"reserved", !"gp", !"tp"}
 !105 = !{!"scratch", !"t5-t6"}
@@ -813,7 +883,7 @@ out("70-abi.ll", HEADER.format(what="the LP64D calling convention") + """
 !110 = !{!"triples", !"riscv64", !"linux", !"elf", !"none"}
 !111 = !{!"fp-args", !"fa0-fa7"}
 !112 = !{!"fp-result", !"fa0"}
-!113 = !{!"fp-clobbers", !"ft0-ft7", !"fa0-fa7", !"ft8-ft11"}
+!113 = !{!"fp-clobbers", !"fa0-fa7", !"ft0-ft7", !"ft8-ft11"}
 !114 = !{!"fp-saved", !"fs0-fs1", !"fs2-fs11"}
 !115 = !{!"fp-scratch", !"ft9-ft11"}
 !116 = !{!"far-scratch", !"t4"}

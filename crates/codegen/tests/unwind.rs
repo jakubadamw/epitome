@@ -113,8 +113,9 @@ fn section(bytes: &[u8], name: &str) -> Vec<u8> {
     f.sections.iter().find(|s| s.name == name).map(|s| s.data.clone()).unwrap_or_default()
 }
 
-fn riscv_object(t: &Target, src: &Path, tmp: &Path) -> Result<(), String> {
-    let stem = src.file_stem().unwrap().to_string_lossy().into_owned();
+fn riscv_object(t: &Target, src: &Path, tmp: &Path, compressed: bool) -> Result<(), String> {
+    let (suffix, mattr, option) = if compressed { (".c", "+c", "rvc") } else { ("", "-c", "norvc") };
+    let stem = format!("{}{suffix}", src.file_stem().unwrap().to_string_lossy());
     let ll = tmp.join(format!("{stem}.ll"));
     let include = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/riscv/include");
     run(Command::new("clang")
@@ -124,11 +125,11 @@ fn riscv_object(t: &Target, src: &Path, tmp: &Path) -> Result<(), String> {
         .arg("-o")
         .arg(&ll))?;
     let mut m = epitome_ir::parse_module(&std::fs::read_to_string(&ll).unwrap()).map_err(|e| format!("{e:?}"))?;
-    let compiled = compile(t, &mut m, &Options::default())?;
+    let compiled = compile(t, &mut m, &Options { mattr: vec![mattr.into()], ..Default::default() })?;
     let ours = compiled.object_file(t)?;
-    // LLVM's, of our assembly: as a crate's global assembly, not
-    // compressed, not relaxed.
-    std::fs::write(tmp.join(format!("{stem}.s")), format!(".option norvc\n.option norelax\n{}", compiled.asm)).unwrap();
+    // LLVM's, of our assembly: as a crate's global assembly, compressed
+    // only if ours is, not relaxed.
+    std::fs::write(tmp.join(format!("{stem}.s")), format!(".option {option}\n.option norelax\n{}", compiled.asm)).unwrap();
     std::fs::write(
         tmp.join(format!("{stem}.rs")),
         format!("#![no_std]\ncore::arch::global_asm!(include_str!(\"{stem}.s\"), options(raw));\n"),
@@ -173,7 +174,8 @@ fn riscv_tables_are_llvms() {
     std::fs::create_dir_all(&tmp).unwrap();
     let failures: Vec<String> = ["calls", "structs", "vla", "wide", "loops"]
         .iter()
-        .filter_map(|n| riscv_object(&t, &root.join(format!("tests/programs/{n}.c")), &tmp).err())
+        .flat_map(|n| [false, true].map(|c| riscv_object(&t, &root.join(format!("tests/programs/{n}.c")), &tmp, c)))
+        .filter_map(Result::err)
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

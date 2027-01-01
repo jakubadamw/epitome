@@ -36,6 +36,7 @@ fn mentioned(t: &Target) -> Features {
         all.extend(f.iter().cloned());
     }
     all.extend(t.machine.vector_widths.iter().filter_map(|(_, f)| f.clone()));
+    all.extend(t.machine.short_forms.iter().map(|f| f.0.clone()));
     for (f, implied) in &t.machine.implies {
         all.insert(f.clone());
         all.extend(implied.iter().cloned());

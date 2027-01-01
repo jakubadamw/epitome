@@ -125,6 +125,9 @@ pub struct Object {
     /// The global symbols that are weak (ELF's `.weak`): another
     /// definition may take their place, and they need none.
     pub weak: Vec<String>,
+    /// It has instructions shorter than the machine's usual
+    /// (`compress.rs`), which ELF's header says (`elf-flags-short`).
+    pub short: bool,
 }
 
 const KINDS: [SectionKind; 9] = [
@@ -149,7 +152,7 @@ impl Object {
             o.extend_from_slice(&(s.len() as u64).to_le_bytes());
             o.extend_from_slice(s.as_bytes());
         };
-        o.extend_from_slice(b"EPOBJ001");
+        o.extend_from_slice(b"EPOBJ002");
         put(&mut o, self.sections.len() as u64);
         for s in &self.sections {
             o.push(KINDS.iter().position(|&k| k == s.kind).unwrap() as u8);
@@ -211,6 +214,7 @@ impl Object {
         for w in &self.weak {
             text(&mut o, w);
         }
+        o.push(self.short as u8);
         o
     }
 
@@ -235,7 +239,7 @@ impl Object {
             }
         }
         let mut r = R(b, 0);
-        if r.take(8)? != b"EPOBJ001" {
+        if r.take(8)? != b"EPOBJ002" {
             return Err("not a cached object".into());
         }
         let mut obj = Object::default();
@@ -276,6 +280,7 @@ impl Object {
         for _ in 0..r.u64()? {
             obj.weak.push(r.text()?);
         }
+        obj.short = r.u8()? == 1;
         Ok(obj)
     }
 }
@@ -432,8 +437,9 @@ pub fn build(
     let encoded = crate::par_run(funcs.len(), &all, threads, || (), |_, k| mir::encode_function(t, &funcs[k]), || ());
     for (f, code) in funcs.iter().zip(encoded) {
         let s = section(&mut obj, SectionKind::Text, None);
-        let at = place(&mut obj, s, 4);
+        let at = place(&mut obj, s, f.align);
         let code = code?;
+        obj.short |= code.short;
         obj.sections[s].data.extend_from_slice(&code.bytes);
         obj.symbols.push(Symbol {
             name: abi.symbol(&f.name),

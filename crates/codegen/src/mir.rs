@@ -251,6 +251,8 @@ pub struct MFunc {
     /// the landing pads' actions (see `eh.rs`), if it has landing pads.
     pub eh: Option<EhInfo>,
     pub abi: crate::abi::Abi,
+    /// What it is aligned to, in bytes.
+    pub align: u64,
     /// Constants in read-only data that the code names (pool operands):
     /// each one's symbol, value and size in bytes.
     pub pool: Vec<(String, u64, u8)>,
@@ -597,6 +599,8 @@ pub struct Code {
     pub bytes: Vec<u8>,
     pub starts: Vec<usize>,
     pub fixups: Vec<Fixup>,
+    /// Some instruction is shorter than the machine's usual.
+    pub short: bool,
 }
 
 /// The operands of `inst` at `pc`, with blocks at `starts`: labels are
@@ -740,6 +744,7 @@ pub fn encode_function(t: &Target, f: &MFunc) -> Result<Code, String> {
                 }
                 code.fixups.push(Fixup { offset: pc + at, at, symbol: s.clone(), instr: ins.name.clone(), addend });
             }
+            code.short |= bytes.len() < t.unit();
             code.starts.push(pc);
             code.bytes.extend_from_slice(&bytes);
             pc += bytes.len();

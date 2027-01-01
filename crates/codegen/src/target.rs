@@ -543,6 +543,8 @@ pub struct Target {
     pub(crate) runtime_entries: std::sync::OnceLock<Vec<crate::runtime::Described>>,
     /// The first instruction of each role (`role`).
     roles: std::sync::OnceLock<HashMap<String, usize>>,
+    /// Instructions' short forms, by entry (`compress.rs`).
+    pub(crate) short_forms: crate::compress::ShortForms,
     /// Every feature the description mentions (`features::known`).
     pub(crate) known_features: std::sync::OnceLock<crate::features::Features>,
     /// Each operation some pattern has a node of, with those patterns.
@@ -984,8 +986,10 @@ impl Target {
             zeroing_conditions: Default::default(),
             swaps: Default::default(),
             roles: Default::default(),
+            short_forms: Default::default(),
         };
         t.read()?;
+        t.short_forms = crate::compress::read(&t)?;
         t.abis = crate::abi::read(&t.module, "abi.", &t.machine)?;
         t.build_patterns()?;
         let mut trie = Trie::default();
@@ -1350,6 +1354,18 @@ impl Target {
     /// Does instruction `i` have this role?
     pub fn has_role(&self, i: usize, role: &str) -> bool {
         self.instrs[i].role.as_deref().is_some_and(|r| r.split(',').any(|x| x == role))
+    }
+
+    /// Is instruction `i` the short form of one with this role?
+    pub fn short_of(&self, i: usize, role: &str) -> bool {
+        self.short_forms.iter().any(|(&l, forms)| self.has_role(l, role) && forms.iter().any(|f| f.short == i))
+    }
+
+    /// What a function with short forms is aligned to, if with the features
+    /// `on` one may have them: the shortest's length.
+    pub fn short_align(&self, on: &crate::features::Features) -> Option<u64> {
+        let forms = self.short_forms.values().flatten().filter(|f| on.contains(&f.feature));
+        forms.flat_map(|f| self.instrs[f.short].enc.alts.iter().map(|a| a.len as u64)).min()
     }
 
     fn read(&mut self) -> Result<(), String> {

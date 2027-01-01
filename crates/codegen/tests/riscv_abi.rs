@@ -209,9 +209,11 @@ fn run(cmd: &mut Command) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// (At -O1, with compressed instructions.)
 fn clang(opt: &str) -> Command {
     let mut c = Command::new("clang");
-    c.args(["--target=riscv64-linux-gnu", "-march=rv64imafd", "-mabi=lp64d", "-mno-relax", "-ffreestanding"]);
+    let march = if opt == "-O1" { "-march=rv64imafdc" } else { "-march=rv64imafd" };
+    c.args(["--target=riscv64-linux-gnu", march, "-mabi=lp64d", "-mno-relax", "-ffreestanding"]);
     c.args(["-fno-pic", "-Wno-everything", opt]);
     c
 }
@@ -249,7 +251,7 @@ fn calls_agree_with_clang() {
     let runtime = tmp.join("runtime.o");
     run(clang("-O1").arg("-fno-builtin").arg("-c").arg(tmp.join("runtime.c")).arg("-o").arg(&runtime)).unwrap();
     let mut failures = Vec::new();
-    for opt in ["-O0", "-O2"] {
+    for opt in ["-O0", "-O1", "-O2"] {
         let mut objects = Vec::new();
         for name in ["callee", "caller"] {
             let src = tmp.join(format!("{name}.c"));

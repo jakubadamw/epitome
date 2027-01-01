@@ -63,9 +63,13 @@ fn run(cmd: &mut Command) -> Result<String, String> {
 }
 
 fn clang() -> Command {
+    clang_for("rv64imafd")
+}
+
+fn clang_for(march: &str) -> Command {
     let mut c = Command::new("clang");
-    // (Without V, and our half of a program has no compressed code.)
-    c.args(["--target=riscv64-linux-gnu", "-march=rv64imafd", "-mabi=lp64d", "-mno-relax"]);
+    // (Without V, which the code generator does not use.)
+    c.args(["--target=riscv64-linux-gnu", &format!("-march={march}"), "-mabi=lp64d", "-mno-relax"]);
     c.args(["-fno-math-errno", "-Wno-unused-command-line-argument"]);
     c
 }
@@ -106,15 +110,26 @@ fn check_program(t: &Target, dir: &Path, tmp: &Path, name: &str) -> Result<(), S
     let reference = tmp.join(format!("{name}.ref"));
     run(clang().args(wrap).args(["-O2", "-no-pie"]).arg(&src).arg(&main).args(libs).arg("-o").arg(&reference))?;
     let want = qemu(&reference)?;
+    // (With compressed instructions: C, and Zcb too.)
+    const C: &str = "rv64imafdc";
+    const ZCB: &str = "rv64imafdc_zba_zbb_zcb";
     let configs: &[(&str, &[&str])] = &[
         ("O0", &["-O0", "-Xclang", "-disable-O0-optnone", "-fno-pic"]),
         ("opt", &["-O0", "-Xclang", "-disable-O0-optnone", "-fno-pic"]),
         ("O2", &["-O2", "-fno-pic"]),
         ("pie", &["-O2", "-fPIE"]),
         ("pic", &["-O2", "-fPIC"]),
+        ("c", &["-O2", "-fPIC"]),
+        ("zcb", &["-O2", "-fno-pic"]),
+        ("c0", &["-O0", "-Xclang", "-disable-O0-optnone", "-fno-pic"]),
     ];
     for (config, flags) in configs {
-        if tails && matches!(*config, "O0" | "opt") {
+        let clang = || match *config {
+            "c" | "c0" => clang_for(C),
+            "zcb" => clang_for(ZCB),
+            _ => clang(),
+        };
+        if tails && matches!(*config, "O0" | "opt" | "c0") {
             continue;
         }
         let stem = format!("{name}.{config}");
@@ -142,7 +157,7 @@ fn check_program(t: &Target, dir: &Path, tmp: &Path, name: &str) -> Result<(), S
             // A shared library of ours, which the main is linked with. (ld.lld
             // refuses what cannot go in one: absolute addresses, and offsets
             // from the thread pointer.)
-            "pic" => {
+            "pic" | "c" => {
                 let lib = tmp.join(format!("lib{stem}.so"));
                 run(clang().args(["-fuse-ld=lld", "-shared"]).arg(&obj).arg("-o").arg(&lib))?;
                 run(clang()
@@ -280,4 +295,48 @@ fn flat_images_have_an_offset_table() {
     assert_eq!(word(reached(symbol("f"))), symbol("x"));
     assert_eq!(word(symbol("x")), 42);
     assert_eq!(word(reached(symbol("g"))), 7);
+}
+
+/// Compressed branches reach less far (`c.beqz` 256 bytes, `c.j` 2KB): at
+/// and around those distances, over a block of each size, forwards and
+/// back, each is the one clang's assembler takes. Each store is 4 bytes
+/// and the last of some 2, so the distances are of every even number.
+#[test]
+fn compressed_branches_reach() {
+    if !Command::new("clang").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("needs clang; skipping");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let t = Target::load_path(root.join("targets/riscv64").to_str().unwrap()).unwrap();
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("riscv_programs");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let mut ir = String::from("target triple = \"riscv64-unknown-linux-gnu\"\n");
+    for n in (55..70).chain(500..520).chain(1015..1035) {
+        for odd in [0, 1] {
+            let offset = if odd == 1 { 8 } else { 2040 };
+            let body = "  store volatile i64 %x, ptr %far\n".repeat(n);
+            ir += &format!(
+                "define i64 @f{n}_{odd}(i64 %a, i64 %x, ptr %p) {{\n\
+                 entry:\n  %far = getelementptr i8, ptr %p, i64 2040\n  %last = getelementptr i8, ptr %p, i64 {offset}\n\
+                 %c = icmp eq i64 %a, 0\n  br i1 %c, label %out, label %loop\n\
+                 loop:\n  %i = phi i64 [ %a, %entry ], [ %j, %loop ]\n{body}  store volatile i64 %x, ptr %last\n\
+                 %j = load volatile i64, ptr %p\n  %d = icmp eq i64 %j, 0\n  br i1 %d, label %out, label %loop\n\
+                 out:\n  ret i64 %x\n}}\n"
+            );
+        }
+    }
+    let mut m = epitome_ir::parse_module(&ir).unwrap();
+    let options = Options { mattr: vec!["+c".into()], ..Default::default() };
+    let compiled = compile(&t, &mut m, &options).unwrap();
+    let (s, o) = (tmp.join("reach.s"), tmp.join("reach.o"));
+    std::fs::write(&s, &compiled.asm).unwrap();
+    run(clang_for("rv64imafdc").arg("-c").arg(&s).arg("-o").arg(&o)).unwrap();
+    let ours = text_of(&t, &compiled.object_file(&t).unwrap()).unwrap();
+    assert!(ours == text_of(&t, &std::fs::read(&o).unwrap()).unwrap(), "the code differs from clang's assembler's");
+    // (And some are short and some long, or it tests nothing.)
+    let lines = |x: &str| compiled.asm.lines().filter(|l| l.trim_start().starts_with(x)).count();
+    for (short, long) in [("c.beqz", "beq "), ("c.bnez", "bne ")] {
+        assert!(lines(short) > 0 && lines(long) > 0, "{short}: {}, {long}: {}", lines(short), lines(long));
+    }
 }

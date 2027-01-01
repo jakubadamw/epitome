@@ -1265,6 +1265,7 @@ impl<'t> Assembler<'t> {
                         continue;
                     }
                     obj.sections[section].data[offset as usize..offset as usize + room].copy_from_slice(&bytes);
+                    obj.short |= bytes.len() < unit;
                     if let Some(sym) = sym {
                         let kind = self.t.instrs[i]
                             .reloc

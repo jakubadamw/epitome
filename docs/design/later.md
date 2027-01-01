@@ -215,11 +215,10 @@ these are for after.
 - **Registers chosen for encodings' size**: x86's r8-r15 need a REX
   prefix, and some instructions have shorter forms for rax (the
   descriptions' `acc:0=d` alternatives, already there); RISC-V's
-  compressed forms (described for assembly only) need x8-x15 and
-  two-address shapes, and the assembler could choose them for
-  uncompressed instructions that fit, as LLVM's does with C on. The allocator could weigh each register by the bytes its uses
-  and definitions would take in it, from the encodings, preferring the
-  cheaper for the values used most.
+  compressed forms need x8-x15 and two-address shapes (`compress.rs` uses
+  them where the registers happen to fit). The allocator could weigh each
+  register by the bytes its uses and definitions would take in it, from the
+  encodings, preferring the cheaper for the values used most.
 - **x86's vector lanes** (`legalize.rs`, `prepare.rs`, `lanewise.rs`,
   `targets/x86_64/`): a mask's bits (`bitcast <16 x i1> to i16`, a
   movemask) are one `pmovmskb` where the mask is of bytes filling a

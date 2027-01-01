@@ -13,6 +13,7 @@ pub mod bitmaps;
 pub mod bundle;
 pub mod check;
 pub mod cold;
+pub mod compress;
 pub mod divconst;
 pub mod eh;
 pub mod elf;
@@ -356,8 +357,15 @@ fn compile_function(t: &Target, abi: &abi::Abi, cx: &mut Ctx, job: &Job, opts: &
             timing::add(&timing::FRAME, now);
             let now = Instant::now();
             layout::place(t, &mut mf);
+            compress::instructions(t, &cx.features, &mut mf);
             layout::relax(t, &mut mf);
             mir::set_sizes(t, &mut mf);
+            if compress::branches(t, &cx.features, &mut mf) > 0 {
+                mir::set_sizes(t, &mut mf);
+            }
+            if let Some(n) = t.short_align(&cx.features) {
+                mf.align = n;
+            }
             timing::add(&timing::LAYOUT, now);
         }
         use isel::stats::{MOVES, SPILL_LOADS, SPILL_STORES, SPILL_WEIGHTED, add};

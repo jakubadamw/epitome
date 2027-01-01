@@ -399,6 +399,13 @@ pub struct Machine {
     /// write them, their statements separated by `;` (`!target.asm-relax`:
     /// a branch too far, over a jump).
     pub asm_relax: Vec<(String, String)>,
+    /// Instructions and the shorter ones that do the same, as templates,
+    /// each pair with the feature it needs (`!target.short-forms`; see
+    /// `compress.rs`).
+    pub short_forms: Vec<(String, String, String)>,
+    /// What an object with any of them adds to `elf_flags`
+    /// ("elf-flags-short").
+    pub elf_flags_short: u32,
     /// Sets of named values (`!target.enums`).
     pub enums: Vec<EnumDef>,
     /// What the machine does not have (`!target.lacks`; see
@@ -635,6 +642,8 @@ impl Machine {
             asm_pseudos: String::new(),
             asm_register_names: Vec::new(),
             asm_relax: Vec::new(),
+            short_forms: Vec::new(),
+            elf_flags_short: 0,
             enums: Vec::new(),
             lacks: Vec::new(),
         };
@@ -714,6 +723,7 @@ impl Machine {
         }
         mc.elf_machine = num("elf-machine")?.unwrap_or(0) as u16;
         mc.elf_flags = num("elf-flags")?.unwrap_or(0) as u32;
+        mc.elf_flags_short = num("elf-flags-short")?.unwrap_or(0) as u32;
         mc.elf_format = params.get("elf-format").cloned().unwrap_or_else(|| "elf64-little".into());
         mc.asm_comments = params
             .get("asm-comment")
@@ -798,6 +808,12 @@ impl Machine {
             if let [from, to] = &t[..] {
                 mc.asm_relax.push((from.clone(), to.clone()));
             }
+        }
+        for t in tuples(m, "target.short-forms") {
+            let [feature, long, short] = &t[..] else {
+                return Err("!target.short-forms: each is a feature and two templates".into());
+            };
+            mc.short_forms.push((feature.clone(), long.clone(), short.clone()));
         }
         for t in tuples(m, "target.asm-names") {
             if let [prefix, name, value] = &t[..] {

@@ -383,6 +383,7 @@ impl<'a, 'b> Sel<'a, 'b> {
             frame_size: 0,
             out_size: 0,
             va_save: 0,
+            align: 4,
             abi: abi.clone(),
             dynamic_stack: false,
             eh: None,

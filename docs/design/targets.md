@@ -140,6 +140,7 @@ read them. A template writes a register as another class names it with
 | `unaligned-access` | `fast` | (`no`) | whether loads and stores need no alignment, at no cost, so small copies may use wide ones |
 | `flags` | `nzcv` | (none) | the flags a comparison sets and a condition reads, where an entry has no `"sets"` or `"reads"` |
 | `elf-machine`, `elf-flags`, `macho-cpu` | 183, 0, `0x0100000c` | 243, 4 | the object files' identity |
+| `elf-flags-short` | (none) | 1 | added to `elf-flags` where an object has instructions shorter than the usual |
 | `cpu` | `generic` | `generic-rv64` | the CPU when none is named |
 
 `narrow-results` decides which casts are free:
@@ -421,8 +422,7 @@ Apple's systems, whose own library lacks most).
 The Rust names no instruction, register, class, relocation or CPU. What it
 still assumes about a machine:
 
-- **Instructions are 32-bit words, little-endian.** That rules out x86,
-  RISC-V's C extension and Thumb.
+- **Instructions are little-endian,** of any number of bytes.
 - **Pointers are 64 bits.** That rules out RV32 and Arm32.
 - **Object files are ELF64 and Mach-O.**
 - **The vocabularies are fixed:** of conventions (`args`, `saved`,
@@ -542,7 +542,8 @@ instruction for instruction. That check found that our own `fcvt.d.w`,
 are exact, so it never mattered).
 
 The assembler reads a compressed form only where it is written (`c.add`):
-it does not compress `add`. The code generator uses neither C nor V.
+it does not compress `add`. The code generator writes the compressed form
+itself (below), and does not use V.
 
 ### The ISA tests
 
@@ -619,6 +620,27 @@ them two words where a `jal` would do: a linker that shortens code moves
 what follows, and the distances within a section are already resolved here.
 Written in assembly, `jal ra, sym` is still a `jal`.
 
+Where a function has the feature `c` (and `zcb`), instructions that fit
+are compressed, two bytes for four. `!target.short-forms` pairs them, as
+assembly:
+
+```llvm
+!1614 = !{!"c", !"add {d}, {d}, {m}", !"c.add {d}, {m}"}
+```
+
+`compress.rs` applies the pairs last, after registers and block order are
+settled: to everything but branches, then to the branches that reach. The
+pairs and their order give what LLVM's assembler gives when it compresses
+the long ones, so our assembly names the form it means and every assembler
+makes the same code of it. Functions are then aligned to 2 bytes, and the
+object file says that it has such instructions (`elf-flags-short`:
+`EF_RISCV_RVC`).
+
+Most compressed forms name only `s0`, `s1` and `a0`-`a5`, so the convention
+lists `a0`-`a7` first among the registers to allocate, before `t0`-`t6`.
+That alone took the saving on `tests/programs` from 20% to 26%. On SQLite it
+is 26% too (1,194,620 bytes of code to 878,600), where clang's own is 28%.
+
 RISC-V showed where the Rust still assumed AArch64. Each of these is now
 general, or is driven by a parameter:
 
@@ -681,8 +703,8 @@ skipped without them.
 
 Not yet:
 
-- compressed instructions (C) and vectors (V) in the code generator (the
-  assembler and disassembler have them);
+- vectors (V) in the code generator (the assembler and disassembler have
+  them);
 - `long double` and `_Float16` arguments.
 
 Adding V would mean:

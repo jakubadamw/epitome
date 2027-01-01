@@ -95,7 +95,7 @@ pub fn lsda(t: &Target, f: &MFunc, symbol: &dyn Fn(&str) -> String) -> Result<Op
     for b in &f.blocks {
         for inst in &b.insts {
             if let Opcode::Instr(k) = inst.op
-                && (t.has_role(k, "call") || t.has_role(k, "callr"))
+                && (t.has_role(k, "call") || t.has_role(k, "callr") || t.short_of(k, "callr"))
             {
                 let n = t.instrs[k].operands.len();
                 let (landing, action) = match (inst.ops.get(n), inst.ops.get(n + 1)) {

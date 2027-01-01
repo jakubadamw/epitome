@@ -21,7 +21,7 @@ pub fn function(t: &Target, f: &MFunc, index: usize, out: &mut String) -> Result
     let sym = abi.symbol(&f.name);
     let table = crate::eh::lsda(t, f, &|n| abi.eh_ref(n))?;
     let table_label = format!("{}exception{index}", abi.local_prefix());
-    let _ = writeln!(out, "\t.p2align 2");
+    let _ = writeln!(out, "\t.p2align {}", f.align.trailing_zeros());
     if f.global {
         let _ = writeln!(out, "\t.globl {sym}");
     }

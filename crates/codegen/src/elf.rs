@@ -319,7 +319,8 @@ pub fn write(obj: &Object, m: &Machine) -> Result<Vec<u8>, String> {
     h.extend_from_slice(&0u64.to_le_bytes()); // entry
     h.extend_from_slice(&0u64.to_le_bytes()); // program headers
     h.extend_from_slice(&shoff.to_le_bytes());
-    h.extend_from_slice(&m.elf_flags.to_le_bytes());
+    let flags = m.elf_flags | if obj.short { m.elf_flags_short } else { 0 };
+    h.extend_from_slice(&flags.to_le_bytes());
     h.extend_from_slice(&64u16.to_le_bytes());
     h.extend_from_slice(&0u16.to_le_bytes());
     h.extend_from_slice(&0u16.to_le_bytes());
