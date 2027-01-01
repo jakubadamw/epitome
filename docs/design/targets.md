@@ -344,6 +344,7 @@ several roles: `"role"="addi,addi12"`.
 | `move.<to>.<from>` (`move.d.x`) | copies between register files: floating-point constants, bit-casts | for each floating-point class, from the integer class of its width |
 | `dup.*`, `ins.*` | building vectors | where the machine has vectors |
 | `load.pair.<class>`, `store.pair.<class>` | saving two registers at once | no |
+| `frame.andi`, `frame.and` | rounding the stack pointer down, for a frame aligned to more than `stack-align`; the second, by a register, for an alignment the first's immediate does not hold | no: without them such a slot is only as aligned as the stack pointer |
 
 The calling convention adds a few registers, and the stack's alignment:
 
@@ -356,7 +357,8 @@ The calling convention adds a few registers, and the stack's alignment:
   one, a spill scratch register that is free at that instruction is used
   (AArch64, whose offsets reach 4KB for bytes and 32KB for doublewords).
   The address is made with the target's `far-add` instruction where it
-  has one, an add that may take the stack pointer, else `add`.
+  has one, an add that may take the stack pointer, else `add`. An aligned
+  frame's `sp`, before it is rounded down, is made in it too.
 
 ## Runtime calls
 

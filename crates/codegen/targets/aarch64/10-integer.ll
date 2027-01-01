@@ -690,7 +690,8 @@ define i32 @ANDWri(i32 "reg"="w" %n, i32 "imm" %imm) "enc"="0 00 100100 nimm:13=
   ret i32 %r
 }
 
-define i64 @ANDXri(i64 "reg"="x" %n, i64 "imm" %imm) "enc"="1 00 100100 nimm:13=bitmask64(imm) n:5 d:5" "asm"="and {d}, {n}, #{imm:h64}" "dclass"="xsp" {
+; (Role frame.andi: sp rounded down for a frame aligned to more than 16.)
+define i64 @ANDXri(i64 "reg"="x" %n, i64 "imm" %imm) "enc"="1 00 100100 nimm:13=bitmask64(imm) n:5 d:5" "asm"="and {d}, {n}, #{imm:h64}" "dclass"="xsp" "role"="frame.andi" {
   %r = and i64 %n, %imm
   ret i64 %r
 }

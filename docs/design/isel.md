@@ -601,6 +601,11 @@ are extended by the caller, as Apple requires; values without those marks
 have undefined upper bits, as everywhere. Calls clobber the convention's
 registers, so values live across them get saved ones. A function saves
 `x29` and `x30` only if it makes calls, and any saved registers it uses.
+One with a local aligned to more than `sp` is (`alloca ..., align 64`)
+always saves them: once `x29` is set, `sp` is rounded down (`sub x14, sp,
+#n`; `and sp, x14, #-64`), so the caller's side, the unwind tables' CFA and
+the way out are all from `x29`, and the locals from `sp`, or from `x19`
+where `sp` then moves (`frame::realigns`; `tests/aligned.rs`).
 
 Floating-point arguments and results use `d0`–`d7` and `d0`, counted
 apart from the integer registers, and `d8`–`d15` are saved (the low 64
