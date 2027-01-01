@@ -46,6 +46,9 @@
 ;                 the same, for floating-point values in d0-d31 (only
 ;                 the low 64 bits of d8-d15 are preserved; SVE's z0-z31,
 ;                 these registers, are passed and returned as they are)
+;   fp-overflow   where floating-point arguments past fp-args go: "integer"
+;                 (in the integer argument registers left, then on the
+;                 stack) or, as without it, "stack" (at once)
 ;   pred-args, pred-result, pred-clobbers, pred-scratch
 ;                 the same, for SVE's predicates (p0-p3 for arguments, p0
 ;                 for a result; none preserved but under the SVE

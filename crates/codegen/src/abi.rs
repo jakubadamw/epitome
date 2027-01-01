@@ -79,6 +79,11 @@ pub struct Abi {
     /// Floating-point registers (32-63 for d0-d31): arguments, result,
     /// those a call may change, those preserved, and scratch for spills.
     pub fp_args: Vec<u8>,
+    /// Floating-point arguments past `fp_args` go where integers would: in
+    /// the integer argument registers left, and only then on the stack
+    /// (`"fp-overflow"="integer"`: RISC-V's LP64D). Otherwise they go on
+    /// the stack at once.
+    pub fp_overflow_integer: bool,
     pub fp_result: u8,
     pub fp_clobbers: Vec<u8>,
     pub fp_saved: Vec<u8>,
@@ -252,7 +257,10 @@ impl Abi {
                 continue;
             }
             // Floating-point values take floating-point registers, counted
-            // separately; integers and pointers take x0-x7.
+            // separately; integers and pointers take x0-x7. Where the
+            // convention says so, floating-point values that find theirs
+            // used up are passed as integers are.
+            let fp = fp && !(self.fp_overflow_integer && next_fp + n > self.fp_args.len());
             let pred = parts.iter().all(|p| p.pred);
             let (regs, next) = if pred {
                 (&self.pred_args, &mut next_pred)
@@ -517,6 +525,11 @@ pub fn read(m: &Module, prefix: &str, machine: &crate::machine::Machine) -> Resu
             },
             scratch: regs(&get("scratch")?)?,
             fp_args: regs(&get("fp-args")?)?,
+            fp_overflow_integer: match props.get("fp-overflow").and_then(|v| v.first()).map(String::as_str) {
+                None | Some("stack") => false,
+                Some("integer") => true,
+                Some(s) => return Err(format!("{name}: fp-overflow {s}")),
+            },
             fp_result: first("fp-result")?,
             fp_clobbers: {
                 let mut r = regs(&get("fp-clobbers")?)?;
@@ -593,5 +606,38 @@ mod tests {
         let (a, _) = aapcs.assign(&[8, 4, 4], 1);
         assert_eq!(a, vec![ArgLoc::Reg(0), ArgLoc::Reg(1), ArgLoc::Reg(2)]);
         assert!(!darwin.caller_saved().contains(&18) && aapcs.caller_saved().contains(&18));
+    }
+
+    /// Floating-point arguments past the registers for them: as integers
+    /// are, under LP64D, and on the stack under the others.
+    #[test]
+    fn floating_point_arguments_past_the_registers() {
+        let riscv = Target::load_path(concat!(env!("CARGO_MANIFEST_DIR"), "/targets/riscv64")).unwrap();
+        let lp64d = riscv.abi("lp64d").unwrap();
+        let part = |size, fp| {
+            vec![Part { size, fp, sret: false, wide: false, hfa: false, byval: false, pred: false }]
+        };
+        let (double, float, long) = (part(8, true), part(4, true), part(8, false));
+        let places = |abi: &Abi, args: &[Vec<Part>], named: usize| -> Vec<ArgLoc> {
+            abi.assign_parts(args, named).0.into_iter().flatten().collect()
+        };
+        let (a, fa) = (|k: usize| ArgLoc::Reg(lp64d.args[k]), |k: usize| ArgLoc::Reg(lp64d.fp_args[k]));
+        // An integer, eight doubles, and then doubles, floats and integers
+        // in a1-a7 in turn, and the stack.
+        let mut args = vec![long.clone()];
+        args.extend(vec![double.clone(); 8]);
+        args.extend([&double, &float, &long, &float, &double, &long, &double, &float, &long].map(Clone::clone));
+        let mut want = vec![a(0)];
+        want.extend((0..8).map(fa));
+        want.extend((1..8).map(a));
+        want.extend([ArgLoc::Stack(0), ArgLoc::Stack(8)]);
+        assert_eq!(places(lp64d, &args, args.len()), want);
+        // Variable ones are in integer registers, with fa1-fa7 left.
+        assert_eq!(places(lp64d, &vec![double.clone(); 3], 1), [fa(0), a(0), a(1)]);
+        // AAPCS64 and System V: the stack at once.
+        for (t, name) in [(Target::aarch64(), "aapcs64"), (Target::x86_64(), "sysv")] {
+            let locs = places(t.abi(name).unwrap(), &vec![double.clone(); 10], 10);
+            assert_eq!(locs[8..], [ArgLoc::Stack(0), ArgLoc::Stack(8)], "{name}");
+        }
     }
 }
