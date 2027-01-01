@@ -114,7 +114,7 @@ fn section(bytes: &[u8], name: &str) -> Vec<u8> {
 }
 
 fn riscv_object(t: &Target, src: &Path, tmp: &Path, compressed: bool) -> Result<(), String> {
-    let (suffix, mattr, option) = if compressed { (".c", "+c", "rvc") } else { ("", "-c", "norvc") };
+    let (suffix, mattr, option) = if compressed { ("_c", "+c", "rvc") } else { ("", "-c", "norvc") };
     let stem = format!("{}{suffix}", src.file_stem().unwrap().to_string_lossy());
     let ll = tmp.join(format!("{stem}.ll"));
     let include = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/riscv/include");

@@ -77,7 +77,7 @@ define i64 @sum_to(i64 %n) {
 }
 
 define i64 @pair(ptr %p) {
-  %r = call { i64, i64 } asm "ld $0, 0($2)\0Ald $1, 8($2)", "=r,=r,r"(ptr %p)
+  %r = call { i64, i64 } asm "ld $0, 0($2)\0Ald $1, 8($2)", "=&r,=r,r"(ptr %p)
   %a = extractvalue { i64, i64 } %r, 0
   %b = extractvalue { i64, i64 } %r, 1
   %t = mul i64 %a, 10
